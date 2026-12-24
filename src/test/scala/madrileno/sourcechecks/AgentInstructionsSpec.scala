@@ -15,7 +15,7 @@ class AgentInstructionsSpec extends AnyWordSpec with Matchers {
     }
 
     "find the docs and skills a text names" in {
-      docsNamed("see doc `database` and doc `http`, not `docs/x.md`") shouldBe Set("database", "http")
+      docsNamed("see doc `database` and (doc\n  `http`), not `docs/x.md`") shouldBe Set("database", "http")
       skillsNamed("use `backend-add-module` or `backend-add-endpoint`") shouldBe Set("backend-add-module", "backend-add-endpoint")
     }
   }

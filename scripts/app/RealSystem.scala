@@ -1,24 +1,37 @@
 package app
 
+import checkout.{Checkout, DevDatabase, JdbcDatabaseServer, PortOwner, Settings}
+
 import java.lang.ProcessBuilder.Redirect
 import scala.concurrent.duration.*
 import scala.jdk.OptionConverters.*
 
 final class RealSystem(
-  root: os.Path,
+  val checkout: Checkout,
   env: Map[String, String],
-  port: Int,
+  settings: Settings,
   timeout: FiniteDuration,
   grace: FiniteDuration)
     extends Launcher.System {
-  private val stateDir  = root / "target" / "app"
-  private val pidFile   = stateDir / "app.pid"
+  private val root     = checkout.root
+  private val database = new DevDatabase(settings, new JdbcDatabaseServer(settings), checkout)
+
+  private val pidFile   = PidFile.of(root)
+  private val stateDir  = pidFile / os.up
   private val stdoutLog = stateDir / "app.out.log"
   private val logsDir   = root / "logs"
 
-  val url: String = s"http://localhost:$port/v1/health-check"
+  val port: Int           = settings.port
+  val environment: String = (sys.env ++ env).getOrElse("APP_ENVIRONMENT", "dev")
+  val url: String         = s"http://localhost:$port/v1/health-check"
 
   private def healthy(): Boolean = HttpProbe.ok(url)
+
+  def portOwner(): PortOwner = PortOwner.of(port)
+
+  def prepareDatabase(): Either[String, List[String]]  = database.prepare()
+  def resettable(): Either[String, Boolean]            = database.resettable()
+  def claim(takeOver: Boolean): Either[String, String] = database.claim(takeOver)
 
   def currentState(): AppState = AppState.assess(PidFile.read(pidFile), Processes.alive, healthy())
 
@@ -44,12 +57,16 @@ final class RealSystem(
       process.pid()
     }
 
-  def migrate(): Either[String, Int] =
+  def migrate(): Either[String, Int] = migrateMain("migrate")
+
+  def clean(): Either[String, Int] = migrateMain("clean")
+
+  private def migrateMain(command: String): Either[String, Int] =
     for {
       classpath <- Classpath.read(root)
       mainClass <- MainClass.migrate(Classpath.classesDir(classpath))
     } yield os
-      .proc(Launch.command(RealSystem.java, classpath, mainClass))
+      .proc(Launch.command(RealSystem.java, classpath, mainClass), command)
       .call(cwd = root, env = Launch.environment(sys.env, env), check = false, stdout = os.Inherit, stderr = os.Inherit)
       .exitCode
 

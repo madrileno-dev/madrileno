@@ -7,10 +7,14 @@ description: Change the database schema of this backend, a new table or column, 
 
 1. Write the migration first:
    `src/main/resources/db/migration/V<next>__<what>.sql`, where `<next>` is
-   the highest existing `V<n>` plus one. It fixes the column names and types
-   that every later step follows.
+   the highest existing `V<n>` on the base branch plus one. It fixes the column
+   names and types that every later step follows.
    * never edit a migration that is on `main`: Flyway checksums applied
      scripts, so add a new one, forward-only
+   * your own migration that is not merged yet may be edited or renamed. When it
+     was applied already, stop the app and run
+     `./scripts/app.scala migrate --reset`, which empties this checkout's dev
+     database
    * `TIMESTAMPTZ` for times, `NUMERIC` for money, a nullable `deleted_at` for
      soft delete, partial indexes `WHERE deleted_at IS NULL` for lookups,
      `CHECK` constraints for values the domain validates (rows are read with

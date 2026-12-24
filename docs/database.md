@@ -100,7 +100,7 @@ Three things to know:
 
 ## Identifiers
 
-Primary keys are `UUID` columns. The application mints them via `IdGenerator.generateId(SomeId)`, which produces **time-ordered UUIDv7** (RFC 9562) rather than random v4 — see `madrileno.utils.crypto.UuidV7`. The leading 48 bits are a Unix-millisecond timestamp, so freshly inserted rows land near each other in the B-tree primary-key index instead of scattering, which is the index-locality win over v4. The Postgres `UUID` type and the `uuid.as[…]` codec are version-agnostic, so nothing in the schema or repositories changes; v4 rows created before the switch keep working and intermix freely. Resolution is milliseconds, so IDs minted within the same millisecond are not ordered relative to each other; and because the timestamp comes from the wall clock (`Clock[IO].realTime`), a clock rollback (e.g. an NTP correction) can produce an ID that sorts before an earlier one. This is index locality, not a monotonic-by-creation or sortable-sequence guarantee.
+Primary keys are `UUID` columns. The application mints them via `IdGenerator.generateId(SomeId)`, which produces **time-ordered UUIDv7** (RFC 9562) rather than random v4 — see `madrileno.utils.crypto.UuidV7`. The leading 48 bits are a Unix-millisecond timestamp, so freshly inserted rows land near each other in the B-tree primary-key index instead of scattering. Don't rely on the order for anything else: IDs minted within the same millisecond aren't ordered relative to each other, and after the wall clock goes back (an NTP correction) a new ID can sort before an earlier one.
 
 ## The repository traits
 
@@ -281,7 +281,7 @@ Three rules:
 2. **Migrations are forward-only.** The template doesn't ship a "down" migration mechanism. If you need to undo something, write a new migration that does the undoing.
 3. **Schema changes are domain changes.** Adding a column means updating `Row`, `RowTable.mapping`, and the domain class together. `TableColumnsSpec` compares every `Table` object with the migrated schema and fails on a column the schema doesn't have, on a `NOT NULL` column without a default that no `Table` maps, on a type or nullability that differs, and on a `CHECK (status IN (…))` that allows a value the column's codec can't read, as after an enum lost a case.
 
-For the rare case where you need to back out a bad migration in dev: `docker compose down -v` wipes the volume; `runMain madrileno.main.MigrateMain` reapplies from scratch.
+To back out a migration of your own that isn't merged yet, change it and run `./scripts/app.scala migrate --reset`: it empties this checkout's dev database and applies everything again. The next number is one above the highest on the base branch; what to do when another branch took it is in [parallel-work.md](parallel-work.md#migration-numbers).
 
 ## Connection pool and timeouts
 

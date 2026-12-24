@@ -4,6 +4,8 @@
 //> using jvm 21
 //> using toolkit default
 //> using dep com.lihaoyi::mainargs:0.7.8
+//> using dep org.postgresql:postgresql:42.7.15
+//> using file checkout
 //> using file workspace
 //> using mainClass Doctor
 
@@ -16,14 +18,12 @@
 // Reads `.env` for ports (so changes to PG_PORT etc. are picked up); falls
 // back to `.env.sample` defaults when `.env` is missing.
 
+import checkout.*
 import mainargs.{ParserForMethods, main}
 
-import java.io.File
 import java.net.{ConnectException, InetSocketAddress, Socket, URI}
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
-import java.nio.file.{Files, Paths}
 import java.time.Duration
-import scala.jdk.CollectionConverters.*
 import scala.util.{Try, Using}
 import workspace.{AgentsMd, Plan}
 
@@ -55,33 +55,37 @@ object Doctor {
 
   @main(doc = "Check the dev setup: tools, .env, the compose stack, the database and the app. Exit 1 when a check fails.")
   def run(): Unit = {
-    val env             = readEnv()
-    val pgPort          = env.get("PG_PORT").flatMap(_.toIntOption).getOrElse(55432)
-    val appPort         = env.get("PORT").flatMap(_.toIntOption).getOrElse(9000)
+    val here            = Checkout.at(os.pwd)
+    val settings        = Settings.of(here.root, sys.env)
+    val configured      = !here.linked || os.isFile(here.root / ".env")
     val apiVersion      = "v1" // mirrors madrileno.utils.http.ApiVersion.V1.urlSegment
     val mailpitUiPort   = 58025
     val siloApiPort     = 59000
     val openobservePort = 55080
 
-    val envCheck     = checkEnvFile()
+    val envCheck     = checkEnvFile(here)
     val dockerCheck  = checkDockerAvailable()
     val composeCheck =
       if (dockerCheck.outcome.isPass) checkComposeServices()
       else Check("docker compose services up", Outcome.Skip("docker not available"))
 
+    def whenConfigured(name: String)(check: String => Check): Check =
+      if (configured) check(name) else Check(name, Outcome.Skip("no .env in this worktree"))
+
+    val postgresCheck = whenConfigured("postgres reachable")(checkPostgresReachable(_, settings.pgPort))
+
     val results: List[Check] = List(
       envCheck,
       dockerCheck,
       composeCheck,
-      checkPostgresReachable(pgPort),
+      whenConfigured("own port and database")(checkCollisions(_, here, settings)),
+      whenConfigured("compose settings match the main checkout")(checkComposeSettings(_, here)),
+      postgresCheck,
+      whenConfigured("database owner")(checkDatabaseOwner(_, here, settings, postgresCheck.outcome.isPass)),
       checkFullProfileHttp("mailpit reachable", "mailpit", s"http://localhost:$mailpitUiPort/api/v1/info"),
       checkFullProfileHttp("silo reachable", "silo", s"http://localhost:$siloApiPort/minio/health/live"),
       checkFullProfileHttp("openobserve reachable", "openobserve", s"http://localhost:$openobservePort/healthz"),
-      checkHttp(
-        "app responding",
-        s"http://localhost:$appPort/$apiVersion/health-check",
-        "./scripts/app.scala start (or ~reStart in an sbt shell to rebuild on save)"
-      ),
+      whenConfigured("app responding")(checkApp(_, here, settings.port, s"http://localhost:${settings.port}/$apiVersion/health-check")),
       checkWorkspace()
     )
 
@@ -104,10 +108,80 @@ object Doctor {
 
   // ---- checks ----
 
-  private def checkEnvFile(): Check = {
-    val f = new File(".env")
-    if (f.isFile) Check(".env present", Outcome.Pass())
-    else Check(".env present", Outcome.Fail(detail = "not found", hint = "cp .env.sample .env"))
+  private def checkEnvFile(here: Checkout): Check =
+    if (os.isFile(here.root / ".env")) Check(".env present", Outcome.Pass())
+    else Check(".env present", Outcome.Fail(detail = "not found", hint = Checkout.missingEnv(here.linked)))
+
+  private def checkCollisions(
+    name: String,
+    here: Checkout,
+    settings: Settings
+  ): Check =
+    Collisions.of(here, sys.env) match {
+      case Verdict.Fine            => Check(name, Outcome.Pass((s"port ${settings.port}" :: settings.pgDatabase.toList).mkString(", ")))
+      case Verdict.Warn(message)   => Check(name, Outcome.Fail(detail = "shared with another checkout", hint = message))
+      case Verdict.Refuse(message) => Check(name, Outcome.Fail(detail = "shared with the main checkout", hint = message))
+    }
+
+  private def checkComposeSettings(name: String, here: Checkout): Check =
+    here.main match {
+      case None       => Check(name, Outcome.Skip("not a linked worktree"))
+      case Some(main) =>
+        val sample                  = readEnv(here.root / ".env.sample")
+        def effective(dir: os.Path) = sample ++ readEnv(dir / ".env")
+        Collisions.composeDifferences(effective(here.root), effective(main)) match {
+          case Nil  => Check(name, Outcome.Pass())
+          case keys =>
+            Check(
+              name,
+              Outcome.Fail(
+                detail = s"different: ${keys.mkString(", ")}",
+                hint = s"copy those lines from ${main / ".env"}: all checkouts share one stack"
+              )
+            )
+        }
+    }
+
+  private def checkDatabaseOwner(
+    name: String,
+    here: Checkout,
+    settings: Settings,
+    postgresUp: Boolean
+  ): Check = {
+    val database = settings.pgDatabase.getOrElse("")
+    if (!settings.local) Check(name, Outcome.Skip(s"PG_HOST is ${settings.pgHost}"))
+    else if (settings.pgDatabase.isEmpty) Check(name, Outcome.Skip("no PG_DATABASE in .env"))
+    else if (!postgresUp) Check(name, Outcome.Skip("postgres not reachable"))
+    else
+      new DevDatabase(settings, new JdbcDatabaseServer(settings), here).owner() match {
+        case Left(reason)            => Check(name, Outcome.Fail(detail = reason, hint = "make the PG_ settings in .env match the running Postgres"))
+        case Right(None)             => Check(name, Outcome.Pass(s"$database does not exist yet, ./scripts/app.scala start creates it"))
+        case Right(Some(Owner.Mine)) => Check(name, Outcome.Pass(s"$database belongs to this checkout"))
+        case Right(Some(Owner.Gone(dir)))  => Check(name, Outcome.Pass(s"$database belonged to $dir, which is gone"))
+        case Right(Some(Owner.Other(dir))) =>
+          Check(name, Outcome.Fail(detail = s"$database belongs to the checkout in $dir", hint = here.databaseAdvice))
+        case Right(Some(Owner.Nobody | Owner.Foreign(_))) => Check(name, Outcome.Pass(s"$database has no owner on record"))
+      }
+  }
+
+  private def checkApp(
+    name: String,
+    here: Checkout,
+    port: Int,
+    url: String
+  ): Check = {
+    val hint = "./scripts/app.scala start" + (if (here.linked) "" else " (or ~reStart in an sbt shell to rebuild on save)")
+    PortOwner.of(port) match {
+      case PortOwner.Directory(dir) if dir != here.root =>
+        Check(name, Outcome.Fail(detail = s"port $port belongs to an app in $dir", hint = here.portAdvice))
+      case PortOwner.Unknown =>
+        val answer = checkHttp(name, url, hint)
+        answer.outcome match {
+          case Outcome.Pass(detail) => answer.copy(outcome = Outcome.Pass(s"$detail, but it is not clear which checkout it belongs to"))
+          case _                    => answer
+        }
+      case _ => checkHttp(name, url, hint)
+    }
   }
 
   private def checkDockerAvailable(): Check =
@@ -177,10 +251,10 @@ object Doctor {
       }
   }
 
-  private def checkPostgresReachable(port: Int): Check = {
+  private def checkPostgresReachable(name: String, port: Int): Check = {
     val r = tcpReachable("localhost", port, timeoutMs = 1000)
-    if (r) Check("postgres reachable", Outcome.Pass(s"localhost:$port"))
-    else Check("postgres reachable", Outcome.Fail(detail = s"localhost:$port refused", hint = "docker compose up -d postgres"))
+    if (r) Check(name, Outcome.Pass(s"localhost:$port"))
+    else Check(name, Outcome.Fail(detail = s"localhost:$port refused", hint = "docker compose up -d postgres"))
   }
 
   private def checkHttp(
@@ -200,28 +274,7 @@ object Doctor {
 
   // ---- helpers ----
 
-  private def readEnv(): Map[String, String] = {
-    val source = if (new File(".env").isFile) ".env" else ".env.sample"
-    if (!new File(source).isFile) Map.empty
-    else
-      Files
-        .readAllLines(Paths.get(source))
-        .asScala
-        .toList
-        .map(_.trim)
-        .filter(l => l.nonEmpty && !l.startsWith("#"))
-        .flatMap { line =>
-          line.split("=", 2) match {
-            case Array(k, v) => Some(k.trim -> stripQuotes(v.trim))
-            case _           => None
-          }
-        }
-        .toMap
-  }
-
-  private def stripQuotes(s: String): String =
-    if ((s.startsWith("\"") && s.endsWith("\"")) || (s.startsWith("'") && s.endsWith("'"))) s.substring(1, s.length - 1)
-    else s
+  private def readEnv(file: os.Path): Map[String, String] = if (os.isFile(file)) DotEnv.parse(os.read(file)) else Map.empty
 
   private def runCmd(cmd: String*): Either[String, String] = {
     Try {
