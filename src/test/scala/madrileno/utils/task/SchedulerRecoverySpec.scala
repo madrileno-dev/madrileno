@@ -208,7 +208,12 @@ class SchedulerRecoverySpec extends AsyncWordSpec with AsyncIOSpec with Matchers
     "log where a payload can't be read, but not what it holds" in {
       val task = Task.oneTime(TaskDescriptor[Map[String, Map[String, Int]]]("recovery-secret"))(_ => IO.unit)
       def failures(appender: ListAppender[ILoggingEvent]): IO[List[String]] =
-        IO(appender.synchronized(appender.list.asScala.toList).flatMap(event => Option(event.getThrowableProxy)).map(_.getMessage))
+        IO(
+          appender
+            .synchronized(appender.list.asScala.toList)
+            .filter(_.getFormattedMessage.contains(task.descriptor.taskName))
+            .flatMap(event => Option(event.getThrowableProxy).map(cause => s"${event.getFormattedMessage}: ${cause.getMessage}"))
+        )
       schedulerLog.use { appender =>
         for {
           now    <- Clock[IO].realTimeInstant
