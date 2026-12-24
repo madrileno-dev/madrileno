@@ -12,11 +12,12 @@ sbt-native-packager is enabled in `build.sbt`:
 enablePlugins(JavaServerAppPackaging)
 dockerCommands += Cmd("ARG", "BUILD_VERSION")
 dockerCommands += Cmd("ENV", "APP_VERSION=$BUILD_VERSION")
-dockerRepository    := sys.env.get("DOCKER_REPO")
-packageName         := "madrileno"
-dockerBaseImage     := "azul/zulu-openjdk:21"
+dockerRepository := sys.env.get("DOCKER_REPO")
+packageName := "madrileno"
+Docker / packageName := packageName.value.toLowerCase
+dockerBaseImage := "azul/zulu-openjdk:21"
 Docker / daemonUser := "noroot"
-dockerUpdateLatest  := true
+dockerUpdateLatest := true
 ```
 
 Two build commands cover the lifecycle:
@@ -29,7 +30,7 @@ sbt --client "Docker/publishLocal"
 DOCKER_REPO=ghcr.io/your-org sbt --client "Docker/publish"
 ```
 
-`Docker/publishLocal` names the image after `packageName` in `build.sbt`, in lower case as Docker requires, and tags it with `version` and `latest`. `Docker/publish` is the same plus a push to `$DOCKER_REPO/madrileno:<version>` and `$DOCKER_REPO/madrileno:latest`.
+`Docker/publishLocal` names the image after `packageName` in `build.sbt`, in lower case as Docker requires, and tags it with `version` and `latest`. `Docker/publish` is the same plus a push of both tags to `$DOCKER_REPO`.
 
 To stamp the image with a meaningful version (git SHA, semver tag, CI build number), pass it through `BUILD_VERSION`:
 
