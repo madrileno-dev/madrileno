@@ -10,10 +10,14 @@ object Collisions {
   private val ComposeKeys =
     List("PG_PORT", "PG_USER", "PG_PASSWORD", "MAILER_PORT", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "S3_BUCKET")
 
-  def of(checkout: Checkout, inherited: Map[String, String]): Verdict = {
-    val others = checkout.others.filter(dir => checkout.main.contains(dir) || os.isFile(dir / ".env"))
-    check(checkout, Settings.of(checkout.root, inherited), others.map(dir => dir -> Settings.of(dir)).toMap)
-  }
+  def of(checkout: Checkout, inherited: Map[String, String]): Verdict =
+    check(checkout, Settings.of(checkout.root, inherited), others(checkout))
+
+  def others(checkout: Checkout): Map[os.Path, Settings] =
+    checkout.others
+      .filter(dir => checkout.main.contains(dir) || os.isFile(dir / ".env"))
+      .map(dir => dir -> Settings.of(dir))
+      .toMap
 
   def check(
     checkout: Checkout,

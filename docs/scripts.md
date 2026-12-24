@@ -399,6 +399,42 @@ Exit codes: 0 ok, 1 the app is not in the asked-for state or failed to get there
 - It doesn't guard `~reStart` or `runMain MigrateMain`: those use whatever `.env` names. Run every checkout but the main one through the launcher.
 - It doesn't manage the sbt server. `sbt --client shutdown` still stops that one, and no longer takes the app down with it.
 
+## `feature.scala`
+
+Lets several checkouts of the project run next to each other: git worktrees, or a second clone. Each gets its own port and its own database on the shared Postgres.
+
+```bash
+git worktree add -b feat/invoices ../shop-invoices
+cd ../shop-invoices
+./scripts/feature.scala setup            # a .env with a port and a database of its own
+./scripts/app.scala start                # creates the database, migrates, starts
+
+./scripts/feature.scala setup --name pay # name the database yourself; required in a second clone
+./scripts/feature.scala prune            # list databases whose checkout is gone
+./scripts/feature.scala prune shop_pay   # drop the ones you name
+```
+
+### How `setup` works
+
+- It starts from this checkout's `.env`. Without one it copies the main checkout's, so your keys come along, and without that `.env.sample`. The copy keeps the file's permissions. A `.env` that is a link becomes a file of its own.
+- It changes `PORT`, `BASE_URL` and `PG_DATABASE`, and leaves every other line as it is. `BASE_URL` keeps its host; one without a port stays, with a note.
+- The port is the first of ten in a row between 20000 and 29999 that no other checkout uses and nothing listens on. Where the search starts depends on the directory, so a checkout usually gets the same port again.
+- The database is named after the main checkout's and the branch, `shop_feat_invoices`, or after `--name`. When another checkout has that name already, a hash of the directory is added.
+- Running it again changes nothing, unless another checkout has taken the port or the database. A renamed branch keeps its database.
+- It doesn't create the database; `app.scala start` and `app.scala migrate` do. With a `PG_HOST` on another machine you create it yourself, and `setup` prints its name.
+- The main checkout needs no setup. It keeps the port and the database of `.env.sample`.
+
+### How `prune` works
+
+It reads the owners that `app.scala` records (see [Who owns a database](#who-owns-a-database)) and lists the databases whose directory no longer exists. It drops only what you name, and only from that list; one unknown name and nothing is dropped. A database with an open connection stays. If a checkout was moved rather than removed, run `./scripts/app.scala claim` in its new place instead.
+
+Exit codes: 0 ok, 1 `setup` has no name to use or no free port, or `prune` could not drop something, 2 bad arguments or not the project root.
+
+### What it doesn't do
+
+- It doesn't create or remove worktrees. That is `git worktree add` and `git worktree remove`, or your coding assistant.
+- It doesn't separate the buckets, the mail catcher or the other services of the compose stack. All checkouts share them.
+
 ## `workspace.scala`
 
 Writes the instructions, skill links and MCP config an assistant needs when it starts in the directory above the backend and its apps, from the `.agents/workspace.md` each of them keeps. The full story is in [workspace.md](workspace.md).
@@ -418,7 +454,7 @@ The repo ships five GitHub Actions. `.github/workflows/scala.yml` is the project
 - **`.github/workflows/script-tests.yml`** — runs on PRs touching `scripts/` or `src/main/`, since the init, scaffold and architecture checks depend on the app's code too. Six jobs:
   - `compile-scripts` — checks that everything under `scripts/` is formatted with the project's scalafmt config, then compiles every `scripts/*.scala` and runs it with `--help`, which catches dependency drift and a broken entry point. Two module templates are excluded in `.scalafmt.conf`, since a placeholder followed by `:` makes them unparseable as Scala
   - `test-architecture` — runs the architecture map's unit tests, then `./scripts/architecture.scala --strict` on the template, which fails on any warning or unclassified item
-  - `test-app-launcher` — runs the launcher's unit tests, `scala-cli test scripts/app.scala`
+  - `test-app-launcher` — runs the unit tests of the launcher and of `feature.scala`: `scala-cli test scripts/app.scala`, `scala-cli test scripts/feature.scala`
   - `run-doctor` — smoke-runs `scripts/doctor.scala`, accepts exit `0` or `1` (CI has no dev stack so doctor's "checks failed" exit is expected; anything else is a real crash)
   - `test-init-project` — `git clone`s the repo into a temp dir, runs `./scripts/init-project.scala wine-cellar`, asserts the rename / auction-drop / workflow-cleanup happened, runs `./scripts/architecture.scala --strict` on the result, then `sbt compile`s
   - `test-scaffold-module` — same shape, runs `./scripts/scaffold-module.scala Wine wines`, asserts generated files exist + `WineModule` is wired into `ApplicationLoader`, then `sbt compile`s
@@ -436,6 +472,7 @@ All workflows verify template content (our docs, our scripts). A forked project 
 - `mcp-server.scala` — standalone, no companion files
 - `architecture.scala` + `architecture/` — entry point (CLI) + the extractor, diff and renderers it includes; `architecture/*.test.scala` are its unit tests (`scala-cli test scripts/architecture.scala`)
 - `app.scala` + `app/` — launcher. The decisions (what the pid file and the health check add up to, when to give up, what each command does in each state) are plain functions with munit tests: `scala-cli test scripts/app.scala`
-- `checkout/` — what a checkout knows about itself and the others of the same project: its git worktrees, the settings in each `.env`, what two of them share, who owns a port and who owns a database. `app.scala` includes it, and its tests run with the launcher's. The ones against a real Postgres run only when `CHECKOUT_TEST_PG_PORT` names the port of a server with user and password `postgres`; they create and drop databases there, so give them a throwaway one
+- `feature.scala` + `feature/` — entry point + the names, the ports, the changes to `.env` and what may be pruned; munit tests: `scala-cli test scripts/feature.scala`
+- `checkout/` — what a checkout knows about itself and the others of the same project: its git worktrees, the settings in each `.env`, what two of them share, who owns a port and who owns a database. `app.scala` and `feature.scala` include it, and its tests run with theirs. The ones against a real Postgres run only when `CHECKOUT_TEST_PG_PORT` names the port of a server with user and password `postgres`; they create and drop databases there, so give them a throwaway one
 - `workspace.scala` + `workspace/` — entry point + reading the members, the `AGENTS.md` block, the MCP config merge and the plan of what to change at the root; munit tests: `scala-cli test scripts/workspace.scala`. `doctor.scala` includes `workspace/` for its check
 - `check-links.scala` — standalone; template-only, deleted on init
