@@ -7,6 +7,7 @@ import cats.effect.{Clock, IO, Resource}
 import cats.syntax.all.*
 import io.opentelemetry.api.OpenTelemetry
 import madrileno.utils.cache.CacheRuntime
+import madrileno.utils.config.AppConfig
 import madrileno.utils.db.transactor.{PgConfig, PgTransactor}
 import madrileno.utils.events.bus.EventBusRuntime
 import madrileno.utils.http.RateLimiterRuntime
