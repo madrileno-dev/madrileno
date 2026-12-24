@@ -279,7 +279,7 @@ Three rules:
 
 1. **Never modify a migration that's been merged to `main`.** Flyway hashes every applied script; changing one breaks startup with a checksum error in any environment that already ran it. If you need to change something, add a new `V(n+1)__…` migration.
 2. **Migrations are forward-only.** The template doesn't ship a "down" migration mechanism. If you need to undo something, write a new migration that does the undoing.
-3. **Schema changes are domain changes.** Adding a column means updating `Row`, `RowTable.mapping`, and the domain class together. Don't ship one without the others.
+3. **Schema changes are domain changes.** Adding a column means updating `Row`, `RowTable.mapping`, and the domain class together. `TableColumnsSpec` compares every `Table` object with the migrated schema and fails on a column the schema doesn't have, on a `NOT NULL` column without a default that no `Table` maps, on a type or nullability that differs, and on a `CHECK (status IN (…))` that allows a value the column's codec can't read, as after an enum lost a case.
 
 For the rare case where you need to back out a bad migration in dev: `docker compose down -v` wipes the volume; `runMain madrileno.main.MigrateMain` reapplies from scratch.
 
