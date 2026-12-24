@@ -4,7 +4,7 @@ import cats.effect.std.{Semaphore, Supervisor}
 import cats.effect.{Clock, IO, Resource}
 import cats.syntax.all.*
 import madrileno.utils.db.transactor.{DB, Transactor}
-import madrileno.utils.observability.{LoggingSupport, TelemetryContext}
+import madrileno.utils.observability.{LoggingSupport, SanitizedJson, TelemetryContext}
 import org.typelevel.otel4s.Attribute
 import org.typelevel.otel4s.metrics.{Counter, Meter, UpDownCounter}
 import org.typelevel.otel4s.trace.StatusCode
@@ -196,7 +196,7 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
   ): IO[Unit] = {
     val taskId     = task.taskId
     val nameAttr   = Attribute("task.name", task.descriptor.taskName)
-    val payload    = task.descriptor.encoder(task.payload).noSpaces
+    val payload    = SanitizedJson(task.descriptor.encoder(task.payload)).noSpaces
     val attributes = Seq(
       nameAttr,
       Attribute("task.instance", task.taskInstance),

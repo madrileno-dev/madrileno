@@ -105,5 +105,28 @@ class SchedulerTracingSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
         links.map(_.getSpanContext.getSpanId) shouldBe List(request.getSpanId)
       }
     }
+
+    "sanitize the payload on the execution span, also when it can't be read" in {
+      val queued   = Task.oneTime(TaskDescriptor[Map[String, String]]("test-sanitized"))(_ => IO.unit)
+      val outdated = Task.oneTime(TaskDescriptor[Map[String, Int]]("test-sanitized"))(_ => IO.unit)
+
+      def executionOf(registered: OneTimeTask[?], instance: String): IO[SpanData] =
+        RecordingTracer.create.flatMap { recorder =>
+          tracedTransactor(recorder.tracerProvider).use { tx =>
+            val scheduler = Scheduler(tx, config)(using Clock[IO], recorder.context)
+            tx.inSession(scheduler.client.schedule(queued.instance(instance, Map("body" -> "reset-token")))) *>
+              scheduler.run(oneTimeTasks = List(registered)).surround(awaitSpan(recorder, "scheduler.execute test-sanitized"))
+          }
+        }
+
+      for {
+        readable   <- executionOf(queued, "readable")
+        unreadable <- executionOf(outdated, "unreadable")
+      } yield {
+        List(readable, unreadable).map(RecordingTracer.stringAttribute(_, "task.payload")) shouldBe List.fill(2)(Some("""{"body":"<string 11>"}"""))
+        unreadable.getEvents.asScala.map(_.getName) should contain("exception")
+        (unreadable.getAttributes.toString + unreadable.getEvents.toString + unreadable.getStatus.toString) should not include "reset-token"
+      }
+    }
   }
 }

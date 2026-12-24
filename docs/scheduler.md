@@ -266,4 +266,4 @@ For end-to-end task execution in tests, call `task.execution(task)` directly on 
 
 - [database.md](database.md) — the `DB` / `DBInTransaction` distinction shows up in `schedule` / `scheduleTransactionally`.
 - [error-handling.md](error-handling.md) — how to make tasks idempotent and what to log on transient failures.
-- [observability.md](observability.md) — every task execution is wrapped in an OpenTelemetry span with `task.name`, `task.instance`, `task.payload`.
+- [observability.md](observability.md) — every task execution is wrapped in an OpenTelemetry span with `task.name`, `task.instance` and a sanitized `task.payload`.
