@@ -275,7 +275,7 @@ private[task] class SchedulerRepository(
       taskInstance = row.taskInstance,
       descriptor = TaskDescriptor[Json](row.taskName),
       payload = row.taskData,
-      execution = _ => IO.raiseError(UnreadableTaskPayload(failure)),
+      execution = _ => IO.raiseError(UnreadableTaskPayload(failure.pathToRootString.filter(_.nonEmpty).getOrElse("the top level"))),
       version = row.version,
       priority = row.priority,
       schedule = Schedule.Once,
@@ -352,6 +352,4 @@ private[task] class SchedulerRepository(
 
 }
 
-private[task] final case class UnreadableTaskPayload(failure: DecodingFailure)
-    extends RuntimeException(s"payload can't be read: ${failure.getMessage}")
-    with NoStackTrace
+private[task] final case class UnreadableTaskPayload(path: String) extends RuntimeException(s"payload can't be read at $path") with NoStackTrace

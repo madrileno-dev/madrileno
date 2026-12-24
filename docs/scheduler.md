@@ -31,7 +31,8 @@ Everything goes through the same loop, the same retry policy, and the same admin
    │  loops:                                                            │
    │    pollLoop          - reserve permits, pick due rows, dispatch    │
    │    heartbeatLoop     - per running task, every heartbeatInterval   │
-   │    deadExecutionLoop - revive rows whose heartbeat went stale      │
+   │    sweepLoop         - revive rows whose heartbeat went stale,     │
+   │                        delete old rows of unregistered tasks       │
    └────────────────────────────────────────────────────────────────────┘
                                               │
                                               ▼
@@ -249,7 +250,7 @@ Each row's `health` is one of:
 | --- | --- |
 | `Healthy` | On schedule. |
 | `Failing` | The last run failed and the row retries (`consecutiveFailures` > 0). |
-| `Overdue` | Not picked, and due longer ago than `scheduler.overdue-after` (`SCHEDULER_OVERDUE_AFTER`, default `5m`; `Inf` turns it off). Nothing is picking rows up: no scheduler is running, or all its slots are busy. Keep it well above `polling-interval`, since an idle scheduler takes up to one interval to notice a due row. Takes precedence over `Failing`, since a retry nobody picks up points at the scheduler, not the task. |
+| `Overdue` | Not picked, and due longer ago than `scheduler.overdue-after` (`SCHEDULER_OVERDUE_AFTER`, default `5m`; `Inf` turns it off). Nothing is picking rows up: no scheduler is running, all its slots are busy, or the task isn't registered on any running instance. Keep it well above `polling-interval`, since an idle scheduler takes up to one interval to notice a due row. Takes precedence over `Failing`, since a retry nobody picks up points at the scheduler, not the task. |
 | `Stalled` | Picked, but no heartbeat for `heartbeat-interval` × `missed-heartbeat-limit`. The instance running it died; another scheduler revives such rows, and with none running it stays here. |
 | `Missing` | A registered recurring task with no row at all. Rows are written when a scheduler starts, so either none has started with this task, or the scheduler deleted the row: after the last retry failed (when `scheduler.max-retries` is set in config), or when the schedule has no next run. It comes back at the next start. |
 

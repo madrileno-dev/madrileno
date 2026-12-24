@@ -205,6 +205,24 @@ class SchedulerRecoverySpec extends AsyncWordSpec with AsyncIOSpec with Matchers
       }
     }
 
+    "log where a payload can't be read, but not what it holds" in {
+      val task = Task.oneTime(TaskDescriptor[Map[String, Map[String, Int]]]("recovery-secret"))(_ => IO.unit)
+      def failures(appender: ListAppender[ILoggingEvent]): IO[List[String]] =
+        IO(appender.synchronized(appender.list.asScala.toList).flatMap(event => Option(event.getThrowableProxy)).map(_.getMessage))
+      schedulerLog.use { appender =>
+        for {
+          now    <- Clock[IO].realTimeInstant
+          _      <- insertRow(rowFor(task.descriptor.taskName, "one", Json.obj("body" -> Json.fromString("reset-token")), now))
+          logged <- Scheduler(transactor, config).run(oneTimeTasks = List(task)).surround {
+                      waitUntil(failures(appender).map(_.nonEmpty)) *> failures(appender)
+                    }
+        } yield {
+          logged.head should include(".body")
+          logged.mkString should not include "reset-token"
+        }
+      }
+    }
+
     "keep a row whose payload it can't read past the retry limit, since onAbandon can't run without the payload" in {
       for {
         abandoned <- Ref.of[IO, Int](0)
