@@ -1,15 +1,17 @@
 package madrileno.sourcechecks
 
-import madrileno.utils.db.dsl.Table
+import madrileno.utils.db.dsl.{Column, Table}
 import org.reflections.Reflections
 
+import java.lang.reflect.Modifier
 import scala.jdk.CollectionConverters.*
 
 private[sourcechecks] final case class DeclaredColumn(
   table: String,
   name: String,
   types: List[String],
-  nullable: Boolean)
+  nullable: Boolean,
+  mapped: Boolean = true)
 
 private[sourcechecks] final case class StoredColumn(
   table: String,
@@ -26,24 +28,42 @@ private[sourcechecks] object TableColumns {
   private val rootPackage = classOf[ParsedSource].getPackageName.split('.').dropRight(1).mkString(".")
   private val mainClasses = classOf[Table[?]].getProtectionDomain.getCodeSource.getLocation
 
-  lazy val declared: List[DeclaredColumn] =
+  private lazy val loaded: (List[ColumnMismatch], List[Table[?]]) = load(
     new Reflections(rootPackage)
       .getSubTypesOf(classOf[Table[?]])
       .asScala
       .toList
       .filter(_.getProtectionDomain.getCodeSource.getLocation == mainClasses)
-      .filter(_.getName.endsWith("$"))
-      .map(table => table.getField("MODULE$").get(table))
-      .collect { case table: Table[?] => table }
-      .flatMap(declaredBy)
+  )
 
-  def declaredBy(table: Table[?]): List[DeclaredColumn] = table.columns.map { column =>
+  lazy val unreadable: List[ColumnMismatch] = loaded._1
+  lazy val declared: List[DeclaredColumn]   = loaded._2.flatMap(declaredBy)
+
+  def load(classes: List[Class[?]]): (List[ColumnMismatch], List[Table[?]]) =
+    classes.filterNot(table => Modifier.isAbstract(table.getModifiers)).sortBy(_.getName).partitionMap { table =>
+      table.getFields
+        .find(_.getName == "MODULE$")
+        .map(_.get(table))
+        .collect { case instance: Table[?] => instance }
+        .toRight(ColumnMismatch(table.getName, "only an object can be read, at the top level or inside another object. Move the table there"))
+    }
+
+  def declaredBy(table: Table[?]): List[DeclaredColumn] = {
+    val members = table.getClass.getMethods.toList
+      .filter(member => member.getParameterCount == 0 && member.getReturnType == classOf[Column[?]])
+      .map(_.invoke(table))
+      .collect { case column: Column[?] => column }
+    table.columns.map(described(_, mapped = true)) ++ members.distinct.diff(table.columns).map(described(_, mapped = false)).sortBy(_.name)
+  }
+
+  private def described(column: Column[?], mapped: Boolean): DeclaredColumn = {
     val types = column.codec.types
     DeclaredColumn(
-      unquoted(column.tableName),
+      unquoted(column.tableName).stripPrefix("public."),
       unquoted(column.name),
       types.map(_.name.takeWhile(_ != '(')),
-      nullable = column.codec.decode(0, types.map(_ => None)).isRight
+      nullable = column.codec.decode(0, types.map(_ => None)).isRight,
+      mapped
     )
   }
 
@@ -77,8 +97,8 @@ private[sourcechecks] object TableColumns {
 
   private def unwritten(declared: List[DeclaredColumn], stored: List[StoredColumn]): List[ColumnMismatch] =
     stored
-      .filter(column => column.nullable.contains(false) && !column.hasDefault && !declared.exists(_.name == column.name))
-      .map(column => ColumnMismatch(s"${column.table}.${column.name}", "the column is NOT NULL without a default, and no Table object has it"))
+      .filter(column => column.nullable.contains(false) && !column.hasDefault && !declared.exists(found => found.mapped && found.name == column.name))
+      .map(column => ColumnMismatch(s"${column.table}.${column.name}", "the column is NOT NULL without a default, and no Table object maps it"))
 
   private def unquoted(name: String): String = name.replace("\"", "")
 }

@@ -18,18 +18,20 @@ class TableColumnsSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with
 
   private def stored: IO[List[StoredColumn]] = withSession {
     summon[Session[IO]]
-      .execute(sql"""SELECT c.relname::text, a.attname::text, t.typname::text,
-                CASE WHEN c.relkind IN ('r', 'p', 'f') THEN NOT a.attnotnull END,
+      .execute(sql"""SELECT CASE WHEN n.nspname = current_schema() THEN c.relname::text ELSE n.nspname || '.' || c.relname END,
+                a.attname::text, COALESCE(b.typname, t.typname)::text,
+                CASE WHEN c.relkind IN ('r', 'p', 'f') THEN NOT (a.attnotnull OR t.typnotnull) END,
                 a.atthasdef OR a.attidentity <> ''
               FROM pg_catalog.pg_attribute a
               JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
               JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+              LEFT JOIN pg_catalog.pg_type b ON b.oid = t.typbasetype
               JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-              WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+              WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                 AND a.attnum > 0 AND NOT a.attisdropped""".query((text *: text *: text *: bool.opt *: bool).to[StoredColumn]))
   }
 
-  private def found: IO[List[ColumnMismatch]] = stored.map(TableColumns.mismatches(TableColumns.declared, _))
+  private def found: IO[List[ColumnMismatch]] = stored.map(TableColumns.unreadable ++ TableColumns.mismatches(TableColumns.declared, _))
 
   private final case class ProbeRow(
     id: UUID,
@@ -44,8 +46,16 @@ class TableColumnsSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with
     val tags: Column[List[String]]   = column("tags", listOf(text))
     val price: Column[BigDecimal]    = column("\"price\"", numeric(10, 2))
     val note: Column[Option[String]] = column("note", text.opt)
+    val owner: Column[String]        = column("owner", text)
+    val removed: Column[String]      = column("removed", text)
 
     def mapping: (List[Column[?]], Codec[ProbeRow]) = (id, code, tags, price, note)
+  }
+
+  private object ProbeElsewhereTable extends Table[UUID]("probe.elsewhere") {
+    val id: Column[UUID] = column("id", uuid)
+
+    def mapping: (List[Column[?]], Codec[UUID]) = (List(id), id.c)
   }
 
   private val declared =
@@ -67,8 +77,8 @@ class TableColumnsSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with
       found.asserting { all =>
         val drifted = all.filterNot(mismatch => exemptions.contains(mismatch.column))
         val lines   = drifted.map(mismatch => s"  ${mismatch.column}: ${mismatch.text}") ++ List(
-          "Change the Table object or the migration, whichever is wrong. A column that has to differ goes in the exemptions of",
-          """TableColumnsSpec, as "<table>.<column>" -> "<why>"."""
+          "Change the Table object or the migration, whichever is wrong. What has to differ goes in the exemptions of TableColumnsSpec,",
+          """as "<name, as printed before the colon>" -> "<why>"."""
         )
         if (drifted.isEmpty) succeed else fail(lines.mkString("Table objects and the schema disagree:\n", "\n", ""))
       }
@@ -94,7 +104,27 @@ class TableColumnsSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with
                 )""".command)
       }
       (create *> stored).map(TableColumns.mismatches(TableColumns.declaredBy(ProbeTable), _)).asserting {
-        _ shouldBe List(ColumnMismatch("probe_column.owner", "the column is NOT NULL without a default, and no Table object has it"))
+        _ shouldBe List(
+          ColumnMismatch("probe_column.removed", "the table has no such column"),
+          ColumnMismatch("probe_column.owner", "the column is NOT NULL without a default, and no Table object maps it")
+        )
+      }
+    }
+
+    "find a table of another schema and see through a domain type" in {
+      val create = withSession {
+        val session = summon[Session[IO]]
+        session.execute(sql"CREATE SCHEMA probe".command) *>
+          session.execute(sql"CREATE DOMAIN probe.identifier AS UUID NOT NULL".command) *>
+          session.execute(sql"CREATE TABLE probe.elsewhere (id probe.identifier)".command)
+      }
+      (create *> stored).map(TableColumns.mismatches(TableColumns.declaredBy(ProbeElsewhereTable), _)).asserting(_ shouldBe empty)
+    }
+
+    "name a table it can't read" in {
+      IO(TableColumns.load(List(ProbeTable.getClass))).asserting { case (unreadable, tables) =>
+        unreadable.map(_.column) shouldBe List(ProbeTable.getClass.getName)
+        tables shouldBe empty
       }
     }
 

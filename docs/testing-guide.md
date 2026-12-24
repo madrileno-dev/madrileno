@@ -260,7 +260,7 @@ Specs in `madrileno.sourcechecks` read the project's own Scala files instead of 
 
 Each check keeps an `exemptions` list at the top of its spec. `Exemption("<path from the project root>", "<member>", "<reason>")` covers every finding in that member, and the spec fails when an exemption no longer covers anything. The member is the class or object and its outermost `def` or `val`, like `SchedulerRepository.reschedule`, exactly as the failure prints it.
 
-`TableColumnsSpec` runs code instead of reading it: it loads the `Table` objects and asks the migrated test database. Its exemptions map `"<table>.<column>"` to the reason.
+`TableColumnsSpec` runs code instead of reading it: it loads the `Table` objects and asks the migrated test database. Its exemptions map the name that the failure prints, like `"<table>.<column>"`, to the reason.
 
 ## Shared Test Infrastructure
 
