@@ -88,7 +88,7 @@ For zero-downtime rollouts, follow the standard expand/contract dance:
 
 The `CHECK` constraint of an enum column (see [database.md](database.md)) follows the same dance:
 
-- **Adding a case** is two deploys. The first adds it to the enum and the constraint; the second starts writing it. In a single deploy, the version still running can't read the new rows, and neither can the previous image after a rollback.
+- **Adding a case** is two deploys. The first adds it to the enum and the constraint; the second starts writing it. If clients can send the enum, the first rejects the new case in requests. In a single deploy, the version still running can't read the new rows, and neither can the previous image after a rollback.
 - **Removing a case** is two. The first stops writing it; the second takes it out of the enum, the rows and the constraint.
 - **Renaming a case** is an add, then a removal. In a single deploy, the version still running also writes the old name, which the new constraint rejects.
 

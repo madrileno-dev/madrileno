@@ -132,7 +132,7 @@ class PersistedEnumsSpec extends AsyncWordSpec with AsyncIOSpec with Matchers wi
         (4, "OrderTable.codec")
       )
       unreadable(table("val status: Column[Status] = column(\"status\", text.asEnum)"), inOrder) shouldBe List((4, "OrderTable.status"))
-      unreadable(table(status, "import com.library.Status")) shouldBe List((4, "OrderTable.status"))
+      unreadable(table(status, "import com.library.Status"), inUser) shouldBe List((4, "OrderTable.status"))
       unreadable(table(status, "import app.*"), inOrder, inUser) shouldBe List((4, "OrderTable.status"))
     }
 

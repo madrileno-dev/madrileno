@@ -101,7 +101,8 @@ private[sourcechecks] object PersistedEnums {
     }
     val wildcard = imported.collect { case (owner, _: Importee.Wildcard) => owner ++ written }
 
-    List(explicit, wildcard, List(packageOf(source) ++ written), List(written))
+    val candidates = if (explicit.nonEmpty) List(explicit) else List(wildcard, List(packageOf(source) ++ written), List(written))
+    candidates
       .map(paths => enums.filter(found => paths.exists(found.path.endsWith(_))))
       .find(_.nonEmpty)
       .collect { case single :: Nil => single }
