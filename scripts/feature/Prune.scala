@@ -1,6 +1,6 @@
 package feature
 
-import checkout.{DatabaseServer, Ownership}
+import checkout.{Checkout, DatabaseServer, Ownership}
 
 object Prune {
   def gone(
@@ -17,8 +17,8 @@ object Prune {
   def run(
     server: DatabaseServer,
     names: Seq[String],
-    exists: os.Path => Boolean,
-    inUse: Set[String]
+    inUse: Set[String],
+    exists: os.Path => Boolean = Checkout.existsAt
   ): Either[String, List[String]] =
     server.commented().map(gone(_, exists, inUse)).flatMap { candidates =>
       names.filterNot(candidates.map(_._1).contains) match {

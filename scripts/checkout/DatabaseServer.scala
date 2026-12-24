@@ -28,7 +28,10 @@ final class JdbcDatabaseServer(settings: Settings) extends DatabaseServer {
 
   def state(database: String): Either[String, DatabaseState] =
     query(s"SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = ${literal(database)}")(_.getString(1))
-      .map(_.headOption.fold(DatabaseState.Missing)(comment => DatabaseState.Present(Option(comment))))
+      .map(_.headOption.fold(DatabaseState.Missing)(comment => DatabaseState.Present(Option(comment)))) match {
+      case Left(_) if missing(database) => Right(DatabaseState.Missing)
+      case result                       => result
+    }
 
   def create(database: String): Either[String, Unit] = execute(s"CREATE DATABASE ${identifier(database)}")
 
@@ -76,11 +79,14 @@ final class JdbcDatabaseServer(settings: Settings) extends DatabaseServer {
     catch { case failure: SQLException => Left(failure) }
   }
 
-  private def unreachable(failure: SQLException): Boolean = state(failure).startsWith("08") && !refused(failure)
+  private def missing(database: String): Boolean =
+    connect(database).fold(failure => sqlState(failure) == "3D000", connection => { connection.close(); false })
 
-  private def refused(failure: SQLException): Boolean = Set("28P01", "28000", "08004")(state(failure))
+  private def unreachable(failure: SQLException): Boolean = sqlState(failure).startsWith("08") && !refused(failure)
 
-  private def state(failure: SQLException): String = Option(failure.getSQLState).getOrElse("")
+  private def refused(failure: SQLException): Boolean = Set("28P01", "28000", "08004")(sqlState(failure))
+
+  private def sqlState(failure: SQLException): String = Option(failure.getSQLState).getOrElse("")
 
   private def explain(failure: SQLException): String =
     if (refused(failure)) s"Postgres at $where refused user ${settings.pgUser}: check PG_USER and PG_PASSWORD in .env"

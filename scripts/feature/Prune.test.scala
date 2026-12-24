@@ -25,7 +25,7 @@ class PruneSuite extends munit.FunSuite {
       "shop_old2" -> Ownership.text(old / "2")
     )(failing.toMap)
 
-  private def run(server: Server, names: String*)(inUse: String*) = Prune.run(server, names, Set(here), inUse.toSet)
+  private def run(server: Server, names: String*)(inUse: String*) = Prune.run(server, names, inUse.toSet, Set(here))
 
   test("prune lists only databases whose checkout is gone, and drops nothing") {
     val databases   = server()

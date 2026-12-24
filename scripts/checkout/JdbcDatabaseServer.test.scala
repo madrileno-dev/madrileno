@@ -56,6 +56,16 @@ class JdbcDatabaseServerSuite extends munit.FunSuite {
     assert(refusal.left.exists(reason => reason.contains("docker compose up -d") && !reason.contains("\n")), refusal)
   }
 
+  test("a role that may not connect to the postgres database still learns that its own is missing, and may not create it") {
+    val asApp = settings(user = "checkout_test", password = "w").copy(pgDatabase = Some("checkout_test"))
+    sql("CREATE ROLE checkout_test LOGIN PASSWORD 'w'", "REVOKE CONNECT ON DATABASE postgres FROM PUBLIC")
+    try {
+      val server = new JdbcDatabaseServer(asApp)
+      assertEquals(server.state("checkout_test"), Right(DatabaseState.Missing))
+      assert(server.create("checkout_test").left.exists(_.contains("permission denied")), server.create("checkout_test"))
+    } finally sql("GRANT CONNECT ON DATABASE postgres TO PUBLIC", "DROP ROLE checkout_test")
+  }
+
   test("a role that may not connect to the postgres database is served from its own") {
     val asApp = settings(user = "checkout_test", password = "w").copy(pgDatabase = Some("checkout_test"))
     sql(

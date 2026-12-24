@@ -25,8 +25,8 @@ object Setup {
     val current = Settings.from(before, Map.empty)
     for {
       baseName <- base.pgDatabase.toRight("no PG_DATABASE in .env or .env.sample")
-      setUp = Ports.inRange(current.port) && current.pgDatabase.exists(_ != baseName)
-      slug <- slugFor(checkout, explicitName, setUp)
+      alreadySetUp = Ports.inRange(current.port) && current.pgDatabase.exists(_ != baseName)
+      slug <- slugFor(checkout, explicitName, alreadySetUp)
       port <- portFor(checkout.root, current.port, others.map(_.port), owner, appRunning)
     } yield {
       def free(name: String) = !databaseTaken(name) && !others.exists(_.sameDatabase(current.copy(pgDatabase = Some(name))))
@@ -39,6 +39,9 @@ object Setup {
         case None                          => (s"http://localhost:$port", None)
       }
       val remoteNote = Option.when(!current.local)(s"PG_HOST is ${current.pgHost}: create the database $database there yourself")
+      val leftNote   = current.pgDatabase
+        .filter(name => name != baseName && name != database && free(name))
+        .map(name => s"database $name stays on the server until you drop it yourself")
       Result(
         env = EnvFile.set(
           env,
@@ -46,7 +49,7 @@ object Setup {
         ),
         port = port,
         database = database,
-        notes = baseUrlNote.toList ++ remoteNote
+        notes = baseUrlNote.toList ++ remoteNote ++ leftNote
       )
     }
   }
@@ -57,10 +60,10 @@ object Setup {
   private def slugFor(
     checkout: Checkout,
     explicitName: Option[String],
-    setUp: Boolean
+    alreadySetUp: Boolean
   ): Either[String, String] = {
     val pathHash = Names.hash(checkout.root.toString)
-    if (explicitName.isEmpty && !checkout.linked && !setUp)
+    if (explicitName.isEmpty && !checkout.linked && !alreadySetUp)
       Left("this is not a linked worktree: pass --name <name> to give it a port and a database of its own. The main checkout does not need them")
     else
       Right(

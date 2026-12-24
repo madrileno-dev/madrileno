@@ -129,7 +129,7 @@ To check the whole setup at once — Docker, the compose services, Postgres, and
 - **`docker compose down` keeps volumes; `docker compose down -v` wipes them.** Wipe when you want a clean PG, change OpenObserve credentials, or cycle a corrupted state. All worktrees and clones share the stack, so this deletes the database of every one of them; `./scripts/app.scala migrate --reset` empties only this checkout's. Add `--profile full` to reach the optional services' containers and volumes.
 - **Tests don't use the docker-compose stack.** Testcontainers spins up its own. Don't worry about polluting your dev DB during a test run.
 - **The app doesn't run migrations when it starts.** Run `./scripts/app.scala migrate` or `sbt "runMain madrileno.main.MigrateMain"` after adding one or after wiping volumes; `./scripts/app.scala start` runs them before it starts the app.
-- **A second checkout needs a port and a database of its own.** In a git worktree run `./scripts/feature.scala setup`, in a second clone `./scripts/feature.scala setup --name <name>`. See [docs/scripts.md](docs/scripts.md#featurescala).
+- **A second checkout needs a port and a database of its own.** In a git worktree run `./scripts/feature.scala setup`, in a second clone `./scripts/feature.scala setup --name <name>`. What the checkouts share and what they don't is in [docs/parallel-work.md](docs/parallel-work.md).
 - **OpenObserve creates OTLP streams on first ingest.** If the Traces tab is empty right after boot, hit the app a few times, refresh, give it a moment. Still empty? `OTEL_SDK_DISABLED` is `true` in the stock `.env`.
 
 ## Documentation

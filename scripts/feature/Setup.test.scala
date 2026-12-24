@@ -91,7 +91,9 @@ class SetupSuite extends munit.FunSuite {
   }
 
   test("a name given on the command line wins over the branch and an earlier run") {
-    assertEquals(planned(plan(name = Some("pay"), env = planned(plan()).env)).database, "shop_pay")
+    val renamed = planned(plan(name = Some("pay"), env = planned(plan()).env))
+    assertEquals(renamed.database, "shop_pay")
+    assert(renamed.notes.exists(_.contains("shop_feat_inv stays")), renamed.notes)
   }
 
   test("without a branch the name is the directory plus a hash of the path") {

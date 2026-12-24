@@ -23,17 +23,15 @@ object FeatureMain {
     @arg(doc = "what to name the database after (default: the branch); outside a linked worktree, required the first time") name: Option[String] =
       None
   ): Unit = {
-    val here   = checkoutHere()
-    val sample = here.root / ".env.sample"
-    val target = here.root / ".env"
-    val source = (target :: here.main.map(_ / ".env").toList ::: List(sample))
-      .find(os.isFile(_))
-      .getOrElse(fail("no .env and no .env.sample to start from"))
+    val here     = checkoutHere()
+    val sample   = here.root / ".env.sample"
+    val target   = here.root / ".env"
+    val source   = EnvFile.source(here).getOrElse(fail("no .env and no .env.sample to start from"))
     val text     = os.read(source)
     val defaults = if (os.isFile(sample)) DotEnv.parse(os.read(sample)) else Map.empty
     val base     = here.main.fold(Settings.from(defaults, defaults))(Settings.of(_))
     val server   = Settings.from(DotEnv.parse(text), defaults)
-    val running  = PidFile.read(here.root / "target" / "app" / "app.pid").exists(Processes.alive)
+    val running  = PidFile.read(PidFile.of(here.root)).exists(Processes.alive)
     Setup.plan(here, name, text, base, Collisions.others(here).values.toList, PortOwner.of(_), ownedElsewhere(here, server), running) match {
       case Left(reason)  => finish(1, s"error: $reason")
       case Right(result) =>
@@ -60,12 +58,12 @@ object FeatureMain {
     if (!settings.local) finish(1, s"error: PG_HOST is ${settings.pgHost}: prune only works on a database server on this machine")
     val inUse = (settings :: Collisions.others(here).values.toList).flatMap(_.pgDatabase).toSet
     Prune
-      .run(new JdbcDatabaseServer(settings), databases.value, Checkout.existsAt, inUse)
+      .run(new JdbcDatabaseServer(settings), databases.value, inUse)
       .fold(reason => finish(1, s"error: $reason"), lines => finish(0, lines.mkString("\n")))
   }
 
   private def ownedElsewhere(here: Checkout, server: Settings)(database: String): Boolean =
-    new DevDatabase(server.copy(pgDatabase = Some(database)), new JdbcDatabaseServer(server), here, Checkout.existsAt).owner() match {
+    new DevDatabase(server.copy(pgDatabase = Some(database)), new JdbcDatabaseServer(server), here).owner() match {
       case Right(Some(Owner.Other(_))) => true
       case _                           => false
     }

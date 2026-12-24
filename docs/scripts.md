@@ -407,7 +407,7 @@ Exit codes: 0 ok, 1 the app is not in the asked-for state or failed to get there
 
 ## `feature.scala`
 
-Lets several checkouts of the project run next to each other: git worktrees, or a second clone. Each gets its own port and its own database on the shared Postgres.
+Lets several checkouts of the project run next to each other: git worktrees, or a second clone. Each gets its own port and its own database on the shared Postgres. What else they share, and what to do about migrations, is in [parallel-work.md](parallel-work.md).
 
 ```bash
 git worktree add -b feat/invoices ../shop-invoices

@@ -69,9 +69,10 @@ jobs:
           git worktree add ../invoices -b feat/invoices
           cd ../invoices
           expect 2 "./scripts/feature.scala setup" ./scripts/app.scala start
+          expect 0 "wrote .env (from" ./scripts/feature.scala setup
           cp ../shop/.env .env
           expect 2 "./scripts/feature.scala setup" ./scripts/app.scala start
-          expect 0 "Wine-Cellar_feat_invoices" ./scripts/feature.scala setup
+          expect 0 "changed .env" ./scripts/feature.scala setup
           expect 0 "created database Wine-Cellar_feat_invoices" ./scripts/app.scala start
           port=$(sed -n 's/^PORT=//p' .env)
           [ "$port" != "$APP_PORT" ] || { echo "the worktree has the main checkout's port"; exit 1; }

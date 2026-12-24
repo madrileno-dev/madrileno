@@ -4,7 +4,7 @@ final class DevDatabase(
   settings: Settings,
   server: DatabaseServer,
   here: Checkout,
-  exists: os.Path => Boolean) {
+  exists: os.Path => Boolean = Checkout.existsAt) {
 
   def owner(): Either[String, Option[Owner]] =
     managed.fold(_ => Right(None), find)

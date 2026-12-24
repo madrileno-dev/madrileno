@@ -1,5 +1,7 @@
 package feature
 
+import checkout.Checkout
+
 import java.util.regex.{Matcher, Pattern}
 
 object EnvFile {
@@ -10,6 +12,9 @@ object EnvFile {
       if (assignment.findFirstIn(current).isDefined) assignment.replaceAllIn(current, found => Matcher.quoteReplacement(found.group(1) + value))
       else append(current, s"$key=$value")
     }
+
+  def source(here: Checkout): Option[os.Path] =
+    (Some(here.root / ".env") ++ here.main.map(_ / ".env") ++ Some(here.root / ".env.sample")).find(os.isFile(_))
 
   def write(
     target: os.Path,

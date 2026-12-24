@@ -1,5 +1,7 @@
 package feature
 
+import checkout.Checkout
+
 class EnvFileSuite extends munit.FunSuite {
   test("set replaces the value and leaves every other byte alone") {
     val text = "# PORT=9000\r\nexport PORT='9000'\r\nJWT_SECRET='s#1'\r\n"
@@ -12,6 +14,16 @@ class EnvFileSuite extends munit.FunSuite {
 
   test("set changes every assignment of a key that occurs twice, and fills an empty one") {
     assertEquals(EnvFile.set("PORT=1\nPORT=\n", Seq("PORT" -> "2")), "PORT=2\nPORT=2\n")
+  }
+
+  test("setup starts from this checkout's .env, then the main one's, then the sample") {
+    val dir  = os.temp.dir()
+    val here = Checkout(dir / "inv", linked = true, None, Some(dir / "shop"), List(dir / "shop"))
+    assertEquals(EnvFile.source(here), None)
+    List(here.root / ".env.sample", dir / "shop" / ".env", here.root / ".env").foreach { file =>
+      os.write(file, "", createFolders = true)
+      assertEquals(EnvFile.source(here), Some(file))
+    }
   }
 
   test("write copies the permissions of the file it came from, and keeps them on a second run") {

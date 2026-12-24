@@ -69,23 +69,23 @@ object Doctor {
       if (dockerCheck.outcome.isPass) checkComposeServices()
       else Check("docker compose services up", Outcome.Skip("docker not available"))
 
-    def whenConfigured(name: String)(check: => Check): Check =
-      if (configured) check else Check(name, Outcome.Skip("no .env in this worktree"))
+    def whenConfigured(name: String)(check: String => Check): Check =
+      if (configured) check(name) else Check(name, Outcome.Skip("no .env in this worktree"))
 
-    val postgresCheck = whenConfigured("postgres reachable")(checkPostgresReachable(settings.pgPort))
+    val postgresCheck = whenConfigured("postgres reachable")(checkPostgresReachable(_, settings.pgPort))
 
     val results: List[Check] = List(
       envCheck,
       dockerCheck,
       composeCheck,
-      whenConfigured("own port and database")(checkCollisions(here, settings)),
-      whenConfigured("compose settings match the main checkout")(checkComposeSettings(here)),
+      whenConfigured("own port and database")(checkCollisions(_, here, settings)),
+      whenConfigured("compose settings match the main checkout")(checkComposeSettings(_, here)),
       postgresCheck,
-      whenConfigured("database owner")(checkDatabaseOwner(here, settings, postgresCheck.outcome.isPass)),
+      whenConfigured("database owner")(checkDatabaseOwner(_, here, settings, postgresCheck.outcome.isPass)),
       checkFullProfileHttp("mailpit reachable", "mailpit", s"http://localhost:$mailpitUiPort/api/v1/info"),
       checkFullProfileHttp("silo reachable", "silo", s"http://localhost:$siloApiPort/minio/health/live"),
       checkFullProfileHttp("openobserve reachable", "openobserve", s"http://localhost:$openobservePort/healthz"),
-      whenConfigured("app responding")(checkApp(here, settings.port, s"http://localhost:${settings.port}/$apiVersion/health-check")),
+      whenConfigured("app responding")(checkApp(_, here, settings.port, s"http://localhost:${settings.port}/$apiVersion/health-check")),
       checkWorkspace()
     )
 
@@ -112,17 +112,18 @@ object Doctor {
     if (os.isFile(here.root / ".env")) Check(".env present", Outcome.Pass())
     else Check(".env present", Outcome.Fail(detail = "not found", hint = Checkout.missingEnv(here.linked)))
 
-  private def checkCollisions(here: Checkout, settings: Settings): Check = {
-    val name = "own port and database"
+  private def checkCollisions(
+    name: String,
+    here: Checkout,
+    settings: Settings
+  ): Check =
     Collisions.of(here, sys.env) match {
       case Verdict.Fine            => Check(name, Outcome.Pass((s"port ${settings.port}" :: settings.pgDatabase.toList).mkString(", ")))
       case Verdict.Warn(message)   => Check(name, Outcome.Fail(detail = "shared with another checkout", hint = message))
       case Verdict.Refuse(message) => Check(name, Outcome.Fail(detail = "shared with the main checkout", hint = message))
     }
-  }
 
-  private def checkComposeSettings(here: Checkout): Check = {
-    val name = "compose settings match the main checkout"
+  private def checkComposeSettings(name: String, here: Checkout): Check =
     here.main match {
       case None       => Check(name, Outcome.Skip("not a linked worktree"))
       case Some(main) =>
@@ -140,20 +141,19 @@ object Doctor {
             )
         }
     }
-  }
 
   private def checkDatabaseOwner(
+    name: String,
     here: Checkout,
     settings: Settings,
     postgresUp: Boolean
   ): Check = {
-    val name     = "database owner"
     val database = settings.pgDatabase.getOrElse("")
     if (!settings.local) Check(name, Outcome.Skip(s"PG_HOST is ${settings.pgHost}"))
     else if (settings.pgDatabase.isEmpty) Check(name, Outcome.Skip("no PG_DATABASE in .env"))
     else if (!postgresUp) Check(name, Outcome.Skip("postgres not reachable"))
     else
-      new DevDatabase(settings, new JdbcDatabaseServer(settings), here, Checkout.existsAt).owner() match {
+      new DevDatabase(settings, new JdbcDatabaseServer(settings), here).owner() match {
         case Left(reason)            => Check(name, Outcome.Fail(detail = reason, hint = "make the PG_ settings in .env match the running Postgres"))
         case Right(None)             => Check(name, Outcome.Pass(s"$database does not exist yet, ./scripts/app.scala start creates it"))
         case Right(Some(Owner.Mine)) => Check(name, Outcome.Pass(s"$database belongs to this checkout"))
@@ -165,12 +165,12 @@ object Doctor {
   }
 
   private def checkApp(
+    name: String,
     here: Checkout,
     port: Int,
     url: String
   ): Check = {
-    val name = "app responding"
-    val hint = "./scripts/app.scala start (or ~reStart in an sbt shell to rebuild on save)"
+    val hint = "./scripts/app.scala start" + (if (here.linked) "" else " (or ~reStart in an sbt shell to rebuild on save)")
     PortOwner.of(port) match {
       case PortOwner.Directory(dir) if dir != here.root =>
         Check(name, Outcome.Fail(detail = s"port $port belongs to an app in $dir", hint = here.portAdvice))
@@ -251,10 +251,10 @@ object Doctor {
       }
   }
 
-  private def checkPostgresReachable(port: Int): Check = {
+  private def checkPostgresReachable(name: String, port: Int): Check = {
     val r = tcpReachable("localhost", port, timeoutMs = 1000)
-    if (r) Check("postgres reachable", Outcome.Pass(s"localhost:$port"))
-    else Check("postgres reachable", Outcome.Fail(detail = s"localhost:$port refused", hint = "docker compose up -d postgres"))
+    if (r) Check(name, Outcome.Pass(s"localhost:$port"))
+    else Check(name, Outcome.Fail(detail = s"localhost:$port refused", hint = "docker compose up -d postgres"))
   }
 
   private def checkHttp(
