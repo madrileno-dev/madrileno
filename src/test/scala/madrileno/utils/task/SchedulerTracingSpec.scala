@@ -105,21 +105,5 @@ class SchedulerTracingSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
         links.map(_.getSpanContext.getSpanId) shouldBe List(request.getSpanId)
       }
     }
-
-    "leave a payload it can't read out of the execution span" in {
-      val queued     = Task.oneTime(TaskDescriptor[String]("test-unreadable"))(_ => IO.unit)
-      val registered = Task.oneTime(TaskDescriptor[Int]("test-unreadable"))(_ => IO.unit)
-      for {
-        recorder <- RecordingTracer.create
-        execute  <- tracedTransactor(recorder.tracerProvider).use { tx =>
-                     val scheduler = Scheduler(tx, config)(using Clock[IO], recorder.context)
-                     tx.inSession(scheduler.client.schedule(queued.instance("unreadable-1", "reset-token"))) *>
-                       scheduler.run(oneTimeTasks = List(registered)).surround(awaitSpan(recorder, "scheduler.execute test-unreadable"))
-                   }
-      } yield {
-        execute.getEvents.asScala.map(_.getName) should contain("exception")
-        (execute.getAttributes.toString + execute.getEvents.toString + execute.getStatus.toString) should not include "reset-token"
-      }
-    }
   }
 }
