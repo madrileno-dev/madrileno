@@ -12,7 +12,7 @@ type DBInTransaction[A] = Session[IO] ?=> Transaction[IO] ?=> IO[A]
 trait Transactor {
 
   /** Runs `f` within a single database transaction. All operations share the same session and transaction. */
-  def inTransaction[A](f: DBInTransaction[A]): IO[A]
+  def inTransaction[A](f: DBInTransaction[A])(using NoOpenSession): IO[A]
 
   def savepoint(using
     transaction: Transaction[IO],
@@ -24,9 +24,9 @@ trait Transactor {
   /** Runs `f` with a session from the pool. Each `inSession` call gets its own session — multiple `inSession` calls are NOT transactional together.
     * Use `inTransaction` for atomicity.
     */
-  def inSession[A](f: DB[A]): IO[A]
+  def inSession[A](f: DB[A])(using NoOpenSession): IO[A]
 
-  def inNewConnection[A](f: DB[A]): IO[A] = inSession(f)
+  def inNewConnection[A](f: DB[A])(using NoOpenSession): IO[A] = inSession(f)
 
   def notify(channel: Identifier, payload: String): IO[Unit]
 

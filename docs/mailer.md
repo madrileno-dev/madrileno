@@ -7,7 +7,7 @@ In dev, an SMTP testing server (Mailpit) catches everything in a web UI so you c
 ## The flow
 
 ```
-service: mailer.send(to, template, lang)
+service: transactor.inSession(mailer.send(to, template, lang))
                 │
                 ▼
    serialize(template.render(ctx, lang)) → SerializedMail
@@ -15,7 +15,7 @@ service: mailer.send(to, template, lang)
                 ▼
    schedulerClient.schedule(sendMailTask.instance(uuid, serialized, at))
                 │
-                │  (returned to caller as IO[Boolean])
+                │  (returned to caller as DB[Boolean])
                 ▼
         scheduled_task row inserted
                 ⋮
@@ -34,7 +34,7 @@ The send call returns once the row is in the queue. Delivery is the scheduler's 
 
 | File                                  | What it does                                                                                |
 | ------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `Mailer`                              | Public API. `send` / `sendInSession` / `sendTransactionally`. Owns `sendMailTask`.          |
+| `Mailer`                              | Public API. `send` / `sendTransactionally`. Owns `sendMailTask`.                            |
 | `EmailTemplate`                       | Trait with one method: `render(ctx, lang): RenderedMail`. Templates live in feature modules. |
 | `RenderedMail` / `MailBody`           | The intermediate output: subject, text/html body, optional inline attachments.              |
 | `SerializedMail` / `SerializedMailBody` | Wire format the scheduler row stores. HTML tags get rendered to a string at serialization. |
@@ -102,17 +102,16 @@ Its palette mirrors the [reference frontend](frontend.md)'s design tokens (`src/
 
 ## Sending
 
-`Mailer` exposes three send variants, mirroring the `DB` / `DBInTransaction` distinction:
+Sending inserts a `send-mail` task, so it is a database operation and runs in the session or transaction around it:
 
 ```scala
 class Mailer(...) {
-  def send(...): IO[Boolean]                            // own session, fire-and-forget
-  def sendInSession(...): DB[Boolean]                   // join an existing session
-  def sendTransactionally(...): DBInTransaction[Boolean] // join an existing tx
+  def send(...): DB[Boolean]                             // needs a session
+  def sendTransactionally(...): DBInTransaction[Boolean] // needs a transaction
 }
 ```
 
-Use `sendTransactionally` when the email enqueue must be atomic with the database state change that triggered it. The auction `notifyOutbid` flow does this — the email gets queued in the same transaction as the bid row write, so a transaction rollback also rolls back the email:
+Inside `inTransaction` both commit and roll back with the surrounding work. Use `sendTransactionally` when the email must be atomic with the state change that triggered it: the code then compiles only in a transaction. The auction `notifyOutbid` flow does this — the email gets queued in the same transaction as the bid row write, so a transaction rollback also rolls back the email:
 
 ```scala
 transactor.inTransaction {

@@ -41,7 +41,7 @@ transactor.inTransaction {
 }                              // → IO[Unit] — atomic
 ```
 
-`inSession` doesn't open a transaction. Each statement autocommits. Multiple `inSession` calls do NOT compose into a transaction — each one acquires a fresh session from the pool.
+`inSession` doesn't open a transaction. Each statement autocommits. Multiple `inSession` calls do NOT compose into a transaction — each one acquires a fresh session from the pool. Opening a session or a transaction where one is already open does not compile: the inner one would take a second connection and commit on its own. A helper that returns a plain `IO` hides its session from the compiler, so give database helpers the type `DB[A]` or `DBInTransaction[A]`.
 
 `inTransaction` opens `BEGIN`, runs the block, and `COMMIT`s. Any exception inside `ROLLBACK`s. `findForUpdate` (row-level locking) requires an active transaction and won't compile from a `DB`-only context — the implicit `Transaction[IO]` won't be in scope.
 

@@ -12,7 +12,7 @@ import madrileno.auction.repositories.{AuctionImageRepository, AuctionRepository
 import madrileno.support.{TestData, TestGivens, TestObjectStoreRuntime, TestTransactor}
 import madrileno.user.domain.{User, UserId}
 import madrileno.user.repositories.UserRepository
-import madrileno.utils.db.transactor.{DB, DBInTransaction, Transactor}
+import madrileno.utils.db.transactor.{DB, DBInTransaction, NoOpenSession, Transactor}
 import madrileno.utils.imaging.{Height, ImageFormat, Width}
 import madrileno.utils.observability.TelemetryContext
 import madrileno.utils.storage.{ObjectStat, ObjectStore, PresignedPut, SignedUrlTtl, StorageKey}
@@ -591,10 +591,10 @@ class AuctionImageServiceCleanupSpec extends AsyncWordSpec with AsyncIOSpec with
     failTransactions: Boolean,
     failSessionAt: Option[Int])
       extends Transactor {
-    private val sessions                                        = Ref.unsafe[IO, Int](0)
-    override def inTransaction[A](f: DBInTransaction[A]): IO[A] =
+    private val sessions                                                             = Ref.unsafe[IO, Int](0)
+    override def inTransaction[A](f: DBInTransaction[A])(using NoOpenSession): IO[A] =
       if (failTransactions) IO.raiseError(new RuntimeException("db down")) else delegate.inTransaction(f)
-    override def inSession[A](f: DB[A]): IO[A] =
+    override def inSession[A](f: DB[A])(using NoOpenSession): IO[A] =
       sessions.updateAndGet(_ + 1).flatMap { n =>
         if (failSessionAt.contains(n)) IO.raiseError(new RuntimeException("db down")) else delegate.inSession(f)
       }

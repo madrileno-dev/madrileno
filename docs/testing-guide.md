@@ -2,7 +2,7 @@
 
 ## Philosophy
 
-- **Test behavior, not implementation.** Services in this codebase are mostly orchestration — they call repositories, check conditions, combine results. The interesting bugs live at the boundaries (JWT not expiring, filters deleting too many tokens, `send` vs `sendTransactionally`). Tests should catch those, not verify "we called save after create."
+- **Test behavior, not implementation.** Services in this codebase are mostly orchestration — they call repositories, check conditions, combine results. The interesting bugs live at the boundaries (JWT not expiring, filters deleting too many tokens). Tests should catch those, not verify "we called save after create."
 - **Real infrastructure where it buys confidence.** Real DB via Testcontainers, real SMTP via Mailpit, real HTTP through the full route stack. Fakes only at unstable or expensive external boundaries (Firebase).
 - **Fast feedback despite real infrastructure.** Transaction rollback per test eliminates cleanup and keeps DB tests fast. One Postgres server serves the whole test run and each suite gets its own database on it.
 - **Tests are documentation.** Baklava route tests generate OpenAPI specs and oRPC contracts. Every tested endpoint automatically appears in the API documentation.

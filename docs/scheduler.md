@@ -90,17 +90,16 @@ One-time tasks default to `Schedule.Once` (run as soon as a permit is available)
 
 ## Scheduling tasks
 
-`SchedulerClient` exposes three flavours, mirroring the `DB` / `DBInTransaction` distinction in the database layer:
+Scheduling a task inserts its row, so it is a database operation like a repository method and runs in the session or transaction around it:
 
 ```scala
 class SchedulerClient(...) {
-  def schedule[A](task: Task[A]): IO[Boolean]                            // own session
-  def scheduleInSession[A](task: Task[A]): DB[Boolean]                   // join an existing session
-  def scheduleTransactionally[A](task: Task[A]): DBInTransaction[Boolean] // join an existing tx
+  def schedule[A](task: Task[A]): DB[Boolean]                             // needs a session
+  def scheduleTransactionally[A](task: Task[A]): DBInTransaction[Boolean] // needs a transaction
 }
 ```
 
-Use `scheduleTransactionally` when the enqueue must be atomic with the surrounding work. The image commit flow is the canonical example:
+Inside `inTransaction` both commit and roll back with the surrounding work. Use `scheduleTransactionally` when the enqueue must be atomic with it: the code then compiles only in a transaction. The image commit flow is the canonical example:
 
 ```scala
 transactor.inTransaction {
@@ -113,7 +112,7 @@ transactor.inTransaction {
 }
 ```
 
-If the row insert and the task enqueue must succeed together (or fail together), they belong in one `inTransaction`. If they're independent, `schedule` opens its own session.
+If the row insert and the task enqueue must succeed together (or fail together), they belong in one `inTransaction`. If there is nothing to be atomic with, run it in a session: `transactor.inSession(schedulerClient.schedule(task))`.
 
 ## How execution works
 
@@ -255,12 +254,12 @@ The HTTP status is 200 whatever the verdict, since the report itself succeeded; 
 
 ## Testing
 
-`Scheduler(transactor, SchedulerConfig())` against the test transactor gives you a real scheduler client without running the loop. Service specs use `scheduler.client.schedule(...)` to verify their wiring; they don't usually exercise the full execution loop, since the polling intervals make tests slow.
+`Scheduler(transactor, SchedulerConfig())` against the test transactor gives you a real scheduler client without running the loop. Service specs use `transactor.inSession(scheduler.client.schedule(...))` to verify their wiring; they don't usually exercise the full execution loop, since the polling intervals make tests slow.
 
 For end-to-end task execution in tests, call `task.execution(task)` directly on a constructed `Task[A]` (see `AuctionImageServiceSpec` for the pattern). This bypasses the scheduler entirely and runs the task body in-process, which is what you typically want — you're testing what the task does, not the scheduler itself.
 
 ## Where to look next
 
-- [database.md](database.md) — the `inSession` / `inTransaction` distinction shows up in `scheduleInSession` / `scheduleTransactionally`.
+- [database.md](database.md) — the `DB` / `DBInTransaction` distinction shows up in `schedule` / `scheduleTransactionally`.
 - [error-handling.md](error-handling.md) — how to make tasks idempotent and what to log on transient failures.
 - [observability.md](observability.md) — every task execution is wrapped in an OpenTelemetry span with `task.name`, `task.instance`, `task.payload`.

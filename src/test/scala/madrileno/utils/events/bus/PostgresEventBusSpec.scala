@@ -7,7 +7,7 @@ import cats.syntax.all.*
 import fs2.Stream
 import io.opentelemetry.api.OpenTelemetry
 import madrileno.support.{TestData, TestTransactor}
-import madrileno.utils.db.transactor.{DB, DBInTransaction, Transactor}
+import madrileno.utils.db.transactor.{DB, DBInTransaction, NoOpenSession, Transactor}
 import madrileno.utils.events.EventCodec
 import madrileno.utils.observability.TelemetryContext
 import org.scalatest.matchers.should.Matchers
@@ -82,8 +82,8 @@ class PostgresEventBusResilienceSpec extends AsyncWordSpec with AsyncIOSpec with
   private val testTimeout: FiniteDuration = 15.seconds
 
   private final class FlakyListenTransactor(delegate: Transactor, failures: Ref[IO, Int]) extends Transactor {
-    override def inTransaction[A](f: DBInTransaction[A]): IO[A]                                              = delegate.inTransaction(f)
-    override def inSession[A](f: DB[A]): IO[A]                                                               = delegate.inSession(f)
+    override def inTransaction[A](f: DBInTransaction[A])(using NoOpenSession): IO[A]                         = delegate.inTransaction(f)
+    override def inSession[A](f: DB[A])(using NoOpenSession): IO[A]                                          = delegate.inSession(f)
     override def notify(channel: Identifier, payload: String): IO[Unit]                                      = delegate.notify(channel, payload)
     override def listen(channel: Identifier, maxQueued: Int): Resource[IO, Stream[IO, Notification[String]]] =
       Resource.eval(failures.modify(n => (n - 1, n))).flatMap { remaining =>

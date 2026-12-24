@@ -57,7 +57,7 @@ class SchedulerOnAbandonSpec extends AsyncWordSpec with AsyncIOSpec with Matcher
         client    = scheduler.client
         finalAttempts <- scheduler.run(recurringTasks = Nil, oneTimeTasks = List(task), customTasks = Nil).use { _ =>
                            for {
-                             _         <- client.schedule(task.instance("run-1", ()))
+                             _         <- transactor.inSession(client.schedule(task.instance("run-1", ())))
                              _         <- waitFor(abandoned, 1)
                              a         <- attempts.get
                              remaining <- presentAfterRemovalWait(client, "test-onabandon", "run-1")
@@ -81,7 +81,7 @@ class SchedulerOnAbandonSpec extends AsyncWordSpec with AsyncIOSpec with Matcher
         result <- scheduler.run(recurringTasks = Nil, oneTimeTasks = Nil, customTasks = List(task)).use { _ =>
                     for {
                       now       <- Clock[IO].realTimeInstant
-                      _         <- client.schedule(task.instance("chain-1", (), firstAt = now))
+                      _         <- transactor.inSession(client.schedule(task.instance("chain-1", (), firstAt = now)))
                       _         <- waitFor(abandoned, 1)
                       a         <- attempts.get
                       remaining <- presentAfterRemovalWait(client, "test-onabandon-custom", "chain-1")
@@ -103,7 +103,7 @@ class SchedulerOnAbandonSpec extends AsyncWordSpec with AsyncIOSpec with Matcher
         client    = scheduler.client
         result <- scheduler.run(recurringTasks = Nil, oneTimeTasks = List(task), customTasks = Nil).use { _ =>
                     for {
-                      _         <- client.schedule(task.instance("run-rollback", ()))
+                      _         <- transactor.inSession(client.schedule(task.instance("run-rollback", ())))
                       a         <- waitFor(abandoned, 1)
                       remaining <- client.listTasks
                     } yield (a, remaining.exists(r => r.taskName == "test-onabandon-rollback" && r.taskInstance == "run-rollback"))

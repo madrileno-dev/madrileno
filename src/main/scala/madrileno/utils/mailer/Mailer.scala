@@ -27,29 +27,8 @@ class Mailer(
         sender.send(task.payload)
     }
 
-  /** Schedule an email for delivery. If both `at` and `in` are provided, `at` takes precedence. */
-  def send(
-    to: List[String],
-    template: EmailTemplate,
-    lang: Language,
-    from: Option[String] = None,
-    cc: List[String] = Nil,
-    bcc: List[String] = Nil,
-    replyTo: Option[String] = None,
-    attachments: List[Attachment] = Nil,
-    at: Option[Instant] = None,
-    in: Option[FiniteDuration] = None
-  ): IO[Boolean] =
-    Clock[IO].realTimeInstant.flatMap { now =>
-      UUIDGen[IO].randomUUID.flatMap { uuid =>
-        schedulerClient.schedule(
-          sendMailTask.instance(s"mail-$uuid", serialize(to, template, lang, from, cc, bcc, replyTo, attachments), at = resolveTime(now, at, in))
-        )
-      }
-    }
-
   /** Schedule an email for delivery within an existing DB session. If both `at` and `in` are provided, `at` takes precedence. */
-  def sendInSession(
+  def send(
     to: List[String],
     template: EmailTemplate,
     lang: Language,
@@ -63,7 +42,7 @@ class Mailer(
   ): DB[Boolean] =
     Clock[IO].realTimeInstant.flatMap { now =>
       UUIDGen[IO].randomUUID.flatMap { uuid =>
-        schedulerClient.scheduleInSession(
+        schedulerClient.schedule(
           sendMailTask.instance(s"mail-$uuid", serialize(to, template, lang, from, cc, bcc, replyTo, attachments), at = resolveTime(now, at, in))
         )
       }
