@@ -7,8 +7,8 @@ import fs2.Stream
 import io.opentelemetry.api.OpenTelemetry
 import madrileno.healthcheck.repositories.HealthCheckRepository
 import madrileno.healthcheck.routers.dto.DepStatus
-import madrileno.main.{AppConfig, Environment}
 import madrileno.support.TestTransactor
+import madrileno.utils.config.{AppConfig, Environment}
 import madrileno.utils.db.transactor.{DB, DBInTransaction, Transactor}
 import madrileno.utils.observability.TelemetryContext
 import org.scalatest.matchers.should.Matchers
@@ -35,12 +35,8 @@ class HealthCheckServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matcher
 
   private val readinessConfig = ReadinessConfig(interval = 100.millis)
 
-  private def service(db: Transactor): HealthCheckService =
-    new HealthCheckService(
-      AppConfig("madrileno", Environment.Dev, "test"),
-      new PostgresProbe(new HealthCheckRepository, db, Clock[IO]),
-      readinessConfig
-    )
+  private def service(db: Transactor, config: ReadinessConfig = readinessConfig): HealthCheckService =
+    new HealthCheckService(AppConfig("madrileno", Environment.Dev, "test"), new PostgresProbe(new HealthCheckRepository, db, Clock[IO]), config)
 
   private def becomes(service: HealthCheckService, status: DepStatus): IO[Unit] =
     (IO.sleep(50.millis) *> service.readiness()).iterateUntil(_ == status).timeout(10.seconds).void
@@ -52,7 +48,7 @@ class HealthCheckServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matcher
 
     "serve the last check's result without opening a connection per request" in {
       (Ref[IO].of(0), Ref[IO].of(true)).flatMapN { (opened, reachable) =>
-        val readiness = service(observed(opened, reachable))
+        val readiness = service(observed(opened, reachable), ReadinessConfig())
         readiness.readinessLifecycle.surround {
           for {
             _      <- becomes(readiness, DepStatus.Up)

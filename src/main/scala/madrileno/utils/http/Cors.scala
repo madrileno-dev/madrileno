@@ -2,7 +2,7 @@ package madrileno.utils.http
 
 import cats.effect.IO
 import cats.syntax.all.*
-import madrileno.main.Environment
+import madrileno.utils.config.Environment
 import madrileno.utils.observability.LoggingSupport
 import org.http4s.Uri
 import org.http4s.headers.Origin

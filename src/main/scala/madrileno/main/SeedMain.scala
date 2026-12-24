@@ -6,6 +6,7 @@ import madrileno.auth.domain.*
 import madrileno.auth.repositories.UserAuthRepository
 import madrileno.user.domain.*
 import madrileno.user.repositories.UserRepository
+import madrileno.utils.config.AppConfig
 import madrileno.utils.db.transactor.{DBInTransaction, PgConfig, PgTransactor, Transactor}
 import org.typelevel.otel4s.metrics.MeterProvider
 import org.typelevel.otel4s.trace.TracerProvider

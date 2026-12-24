@@ -3,7 +3,7 @@ package madrileno.healthcheck.services
 import cats.effect.{IO, Ref, Resource}
 import cats.syntax.all.*
 import madrileno.healthcheck.routers.dto.{DepCheck, DepStatus}
-import madrileno.main.AppConfig
+import madrileno.utils.config.AppConfig
 import madrileno.utils.observability.{LoggingSupport, TelemetryContext}
 
 import scala.concurrent.duration.*

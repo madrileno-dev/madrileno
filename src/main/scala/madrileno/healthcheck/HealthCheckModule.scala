@@ -5,7 +5,7 @@ import com.softwaremill.macwire.*
 import madrileno.healthcheck.repositories.HealthCheckRepository
 import madrileno.healthcheck.routers.{AdminHealthCheckRouter, HealthCheckRouter}
 import madrileno.healthcheck.services.{AdminHealthCheckService, HealthCheckService, PostgresProbe, ReadinessConfig}
-import madrileno.main.AppConfig
+import madrileno.utils.config.AppConfig
 import madrileno.utils.db.transactor.Transactor
 import madrileno.utils.http.RouteProvider
 import madrileno.utils.lifecycle.LifecycleProvider

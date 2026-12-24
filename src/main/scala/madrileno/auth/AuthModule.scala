@@ -98,12 +98,6 @@ final case class FirebaseConfig(projectId: Option[String]) derives ConfigReader
 
 final case class DevAuthConfig(enabled: Boolean) derives ConfigReader
 
-final case class OidcProviderConfig(
-  issuer: String,
-  audience: String,
-  jwksUri: Option[String])
-    derives ConfigReader
-
 final case class OidcPrimaryConfig(
   name: String,
   issuer: Option[String],
