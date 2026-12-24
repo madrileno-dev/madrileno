@@ -53,7 +53,10 @@ The two methods are conventional, not enforced: `routes` for public routes (matc
 
 - **`Directives` and `WebSocketDirectives` from stir.** `path`, `get`, `post`, `entity(as[T])`, `parameters(...)`, `complete`, `~` (route concatenation), `&` (directive concatenation), `pathPrefix`, `pathEndOrSingleSlash`, etc. The vocabulary is akka-http's; if you've used that, you know stir.
 - **`JsonProtocol`.** circe's `Encoder` / `Decoder` are in scope under those names, plus kebs derivations for opaque types and enums. `entity(as[CreateAuctionRequest])` decodes the body; returning an `(Status, Foo)` pair encodes the response. See [json.md](json.md) for the codec-derivation story.
-- **kebs unmarshallers and matchers.** Path segments and query parameters can be typed: `JavaUUID.as[AuctionId]`, `Segment.as[VariantSpec]`, `parameter("status".as[AuctionStatus].?)`. The conversion is failed-as-rejection, so a malformed UUID returns 400 automatically.
+- **kebs unmarshallers and matchers.** Path segments and query parameters can be typed: `JavaUUID.as[AuctionId]`, `Segment.as[FlagKey]`, `parameter("status".as[AuctionStatus].?)`. What a bad value answers depends on where it is:
+  - A query parameter that doesn't parse, or that its type refuses: 400 `rejection:malformed-query-param`.
+  - A path segment that isn't a UUID: 404 `rejection:route-not-found`. The path doesn't match, so the routes after it are still tried.
+  - A path segment that the `validate` of its type refuses: 400 `rejection:static-validation-failed`. The routes after it are not tried, so put a fixed path such as `flags/export` before `flags/{key}`.
 - **`Status.*` exported.** `Ok`, `Created`, `NotFound`, `Forbidden`, etc. are accessible directly.
 - **An `error(...)` helper** for problem-detail-shaped error responses (see below).
 
