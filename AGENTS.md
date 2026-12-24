@@ -28,16 +28,28 @@ Use these skills instead of rebuilding the steps from existing modules:
 
 # Build, run, test
 
-* compile and test through the Metals MCP tools when they are connected
+* in a linked worktree (`.git` is a file), run `./scripts/feature.scala setup`
+  before you start the app or touch the database: it writes a `.env` with a
+  port and a database of its own. Elsewhere, only when `start` says so
+* compile and test with `sbt --client ...`, never a bare `sbt`. In the main
+  checkout, prefer the Metals MCP tools when they are connected
   (`compile-module`, `test`; `import-build` after editing `build.sbt`,
-  `find-dep`, `inspect`); otherwise `sbt --client ...`, never a bare `sbt`
+  `find-dep`, `inspect`) and `list-modules` shows the project: before that they
+  report success without compiling. In a checkout that `setup` configured they
+  answer for another one: use them there only if the user started Metals in it
 * NEVER run commands that block until interrupted: `~reStart`, `~test`,
   `~compile`, `sbt run`, a bare `sbt` shell
 * run the app with `./scripts/app.scala`, in the foreground: `start` compiles,
   applies pending migrations and returns once the health check answers, or
   exits 1 with the log tail; `restart` after a code or `.env` change; `stop`,
-  `status`, `logs`, `migrate`. If `start` reports an app it did not start, a
-  developer's `~reStart` loop owns the port: use that app and leave it alone
+  `status`, `logs`, `migrate`. If the port belongs to another checkout, never
+  test against that app: run `setup`. If `start` reports an app of this checkout
+  that it did not start, a developer's `~reStart` loop owns the port: use that
+  app and leave it alone
+* when another branch was merged before yours: rebase, and if your migration's
+  number is taken, `git mv` it to the next free one, stop the app and run
+  `./scripts/app.scala migrate --reset`. Then run the tests again (doc
+  `parallel-work`)
 * while working, run only the specs for what you changed:
   `sbt --client "testOnly <pkg>.<module>.*"`. Before committing, once:
   `sbt --client "scalafmtAll; scalafixAll; Test/verifyAll"` (format check,
@@ -48,10 +60,10 @@ Use these skills instead of rebuilding the steps from existing modules:
 * write long command output to a file under `target/agent-logs/`, not `/tmp`:
   sessions in other worktrees use the same `/tmp` names
 * stop what you started: the app `./scripts/app.scala stop`, the sbt server
-  `sbt --client shutdown`, the compose stack `docker compose stop`. A test
-  command you cancelled keeps its JVM until its tests end, `shutdown` or not;
-  if a test hangs, kill that JVM (doc `testing-guide`, "Tests run in a JVM of
-  their own")
+  `sbt --client shutdown`. Every checkout shares the compose stack: leave it
+  running, and never run `docker compose down -v`. A test command you
+  cancelled keeps its JVM until its tests end, `shutdown` or not; if a test
+  hangs, kill that JVM (doc `testing-guide`, "Tests run in a JVM of their own")
 
 # Code rules
 

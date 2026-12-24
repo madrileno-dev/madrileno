@@ -281,7 +281,7 @@ Three rules:
 2. **Migrations are forward-only.** The template doesn't ship a "down" migration mechanism. If you need to undo something, write a new migration that does the undoing.
 3. **Schema changes are domain changes.** Adding a column means updating `Row`, `RowTable.mapping`, and the domain class together. Don't ship one without the others.
 
-For the rare case where you need to back out a bad migration in dev: `docker compose down -v` wipes the volume; `runMain madrileno.main.MigrateMain` reapplies from scratch.
+To back out a migration of your own that isn't merged yet, change it and run `./scripts/app.scala migrate --reset`: it empties this checkout's dev database and applies everything again. The next number is one above the highest on the base branch; what to do when another branch took it is in [parallel-work.md](parallel-work.md#migration-numbers).
 
 ## Connection pool and timeouts
 

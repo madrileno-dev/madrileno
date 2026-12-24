@@ -28,7 +28,7 @@ Without the `?`, an undefined env var would crash the application at startup. Wi
 
 This pattern is everywhere: defaults are committed to the repo, env vars are the per-environment overrides, no separate `application-prod.conf` to keep in sync. To inspect what's overridable, grep for `${?` in `application.conf`.
 
-`.env.sample` shows the variables a typical setup needs; copy to `.env` and adjust.
+`.env.sample` shows the variables a typical setup needs; copy to `.env` and adjust. In a git worktree or a second clone, `./scripts/feature.scala setup` writes the `.env`, with a port and a database of its own ([parallel-work.md](parallel-work.md)).
 
 ## Slicing the config
 
