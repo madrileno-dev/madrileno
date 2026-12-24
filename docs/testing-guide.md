@@ -2,7 +2,7 @@
 
 ## Philosophy
 
-- **Test behavior, not implementation.** Services in this codebase are mostly orchestration — they call repositories, check conditions, combine results. The interesting bugs live at the boundaries (JWT not expiring, filters deleting too many tokens, `send` vs `sendTransactionally`). Tests should catch those, not verify "we called save after create."
+- **Test behavior, not implementation.** Services in this codebase are mostly orchestration — they call repositories, check conditions, combine results. The interesting bugs live at the boundaries (JWT not expiring, filters deleting too many tokens). Tests should catch those, not verify "we called save after create."
 - **Real infrastructure where it buys confidence.** Real DB via Testcontainers, real SMTP via Mailpit, real HTTP through the full route stack. Fakes only at unstable or expensive external boundaries (Firebase).
 - **Fast feedback despite real infrastructure.** Transaction rollback per test eliminates cleanup and keeps DB tests fast. One Postgres server serves the whole test run and each suite gets its own database on it.
 - **Tests are documentation.** Baklava route tests generate OpenAPI specs and oRPC contracts. Every tested endpoint automatically appears in the API documentation.
@@ -71,7 +71,7 @@ For services that need SMTP (e.g., `AuthenticationServiceSpec`), also mix in `Te
 
 **`withRollback { ... }`** — wraps the test in a transaction that always rolls back. Zero cleanup, no cross-test pollution. The block receives an implicit `Session[IO]` and `Transaction[IO]`, so repository methods typed as `DBInTransaction` work directly. Use this for most tests.
 
-**`withSession { ... }`** — runs without automatic rollback. Required when the code under test opens its own transactions (e.g., scheduler pick-up, `mailer.sendTransactionally`). These tests must clean up after themselves.
+**`withSession { ... }`** — runs without automatic rollback: each statement commits on its own. Use it for rows that another session has to see. Call code that opens its own sessions or transactions without a wrapper. These tests must clean up after themselves.
 
 The no-rollback mode is not an escape hatch. It's a first-class testing pattern because several real bugs lived at the transaction boundary — code that appeared correct inside a single transaction but failed across session boundaries.
 

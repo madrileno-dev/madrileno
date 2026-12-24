@@ -2,6 +2,7 @@ package madrileno.utils.storage
 
 import cats.effect.IO
 import fs2.Stream
+import madrileno.utils.db.transactor.NoOpenTransaction
 import org.http4s.headers.{`Content-Disposition`, `Content-Type`}
 import org.http4s.{Header, Headers, MediaType, Uri}
 import org.typelevel.ci.*
@@ -42,6 +43,7 @@ class S3ObjectStore(
     key: StorageKey,
     contentType: `Content-Type`,
     body: Stream[IO, Byte]
+  )(using NoOpenTransaction
   ): IO[Long] = {
     val ctValue = Header[`Content-Type`].value(contentType)
     body.compile.to(ByteVector).flatMap { bytes =>
@@ -54,6 +56,7 @@ class S3ObjectStore(
     key: StorageKey,
     ttl: SignedUrlTtl,
     fileName: Option[String]
+  )(using NoOpenTransaction
   ): IO[ObjectStore.GetResult] = {
     val headIO  = IO.fromCompletableFuture(IO(client.headObject(HeadObjectRequest.builder().bucket(bucket).key(key.render).build()))).void
     val presign = IO.blocking {
@@ -72,7 +75,7 @@ class S3ObjectStore(
     }
   }
 
-  override def delete(key: StorageKey): IO[Unit] =
+  override def delete(key: StorageKey)(using NoOpenTransaction): IO[Unit] =
     IO.fromCompletableFuture(IO(client.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(key.render).build()))).void
 
   override def presignPut(
@@ -80,6 +83,7 @@ class S3ObjectStore(
     ttl: SignedUrlTtl,
     contentType: `Content-Type`,
     contentLength: Long
+  )(using NoOpenTransaction
   ): IO[PresignedPut] = IO.blocking {
     val ctValue = Header[`Content-Type`].value(contentType)
     val request = PutObjectRequest.builder().bucket(bucket).key(key.render).contentType(ctValue).contentLength(contentLength).build()
@@ -95,7 +99,7 @@ class S3ObjectStore(
     PresignedPut(Uri.unsafeFromString(signed.url().toString), Headers(raws))
   }
 
-  override def head(key: StorageKey): IO[Option[ObjectStat]] = {
+  override def head(key: StorageKey)(using NoOpenTransaction): IO[Option[ObjectStat]] = {
     val request = HeadObjectRequest.builder().bucket(bucket).key(key.render).build()
     IO.fromCompletableFuture(IO(client.headObject(request)))
       .map { response =>
@@ -109,7 +113,7 @@ class S3ObjectStore(
       }
   }
 
-  override def fetchBytes(key: StorageKey): IO[Option[ByteVector]] = {
+  override def fetchBytes(key: StorageKey)(using NoOpenTransaction): IO[Option[ByteVector]] = {
     val request = GetObjectRequest
       .builder()
       .bucket(bucket)

@@ -53,7 +53,7 @@ class MailSerializationSpec extends AsyncWordSpec with AsyncIOSpec with Matchers
         .run(oneTimeTasks = List(mailer.sendMailTask))
         .use { _ =>
           for {
-            _    <- mailer.send(to = List("user@example.com"), template = template, lang = Language.En)
+            _    <- transactor.inSession(mailer.send(to = List("user@example.com"), template = template, lang = Language.En))
             mail <- waitForCapture()
           } yield mail
         }

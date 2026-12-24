@@ -9,7 +9,7 @@ import madrileno.healthcheck.repositories.HealthCheckRepository
 import madrileno.healthcheck.routers.dto.DepStatus
 import madrileno.support.TestTransactor
 import madrileno.utils.config.{AppConfig, Environment}
-import madrileno.utils.db.transactor.{DB, DBInTransaction, Transactor}
+import madrileno.utils.db.transactor.{DB, DBInTransaction, NoOpenSession, Transactor}
 import madrileno.utils.observability.TelemetryContext
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
@@ -25,9 +25,9 @@ class HealthCheckServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matcher
   given TelemetryContext = TelemetryContext(Meter.noop[IO], Tracer.noop[IO], OpenTelemetry.noop())
 
   private def observed(opened: Ref[IO, Int], reachable: Ref[IO, Boolean]): Transactor = new Transactor {
-    def inTransaction[A](f: DBInTransaction[A]): IO[A] = transactor.inTransaction(f)
-    def inSession[A](f: DB[A]): IO[A]                  = transactor.inSession(f)
-    override def inNewConnection[A](f: DB[A]): IO[A]   =
+    def inTransaction[A](f: DBInTransaction[A])(using NoOpenSession): IO[A] = transactor.inTransaction(f)
+    def inSession[A](f: DB[A])(using NoOpenSession): IO[A]                  = transactor.inSession(f)
+    override def inNewConnection[A](f: DB[A])(using NoOpenSession): IO[A]   =
       opened.update(_ + 1) *> reachable.get.ifM(transactor.inNewConnection(f), IO.raiseError(new ConnectException("Connection refused")))
     def notify(channel: Identifier, payload: String): IO[Unit]                                      = transactor.notify(channel, payload)
     def listen(channel: Identifier, maxQueued: Int): Resource[IO, Stream[IO, Notification[String]]] = transactor.listen(channel, maxQueued)

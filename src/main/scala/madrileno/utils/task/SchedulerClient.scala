@@ -9,10 +9,7 @@ class SchedulerClient private[task] (
   transactor: Transactor,
   private[task] val config: SchedulerConfig
 )(using TelemetryContext) {
-  def schedule[A](task: Task[A]): IO[Boolean] =
-    transactor.inSession(scheduleInSession(task))
-
-  def scheduleInSession[A](task: Task[A]): DB[Boolean] =
+  def schedule[A](task: Task[A]): DB[Boolean] =
     stamped(task).flatMap(repository.save)
 
   def scheduleTransactionally[A](task: Task[A]): DBInTransaction[Boolean] =

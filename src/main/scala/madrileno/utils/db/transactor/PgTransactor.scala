@@ -20,7 +20,7 @@ class PgTransactor(
   newConnection: Resource[IO, Session[IO]])
     extends Transactor {
 
-  override def inTransaction[A](f: DBInTransaction[A]): IO[A] =
+  override def inTransaction[A](f: DBInTransaction[A])(using NoOpenSession): IO[A] =
     sessions.use { session =>
       IO.monotonic.flatMap { started =>
         session.transaction
@@ -40,10 +40,10 @@ class PgTransactor(
       case _                                             => eof
     }
 
-  override def inSession[A](f: DB[A]): IO[A] =
+  override def inSession[A](f: DB[A])(using NoOpenSession): IO[A] =
     sessions.use(session => f(using session))
 
-  override def inNewConnection[A](f: DB[A]): IO[A] =
+  override def inNewConnection[A](f: DB[A])(using NoOpenSession): IO[A] =
     newConnection.use(session => f(using session))
 
   override def notify(channel: Identifier, payload: String): IO[Unit] =

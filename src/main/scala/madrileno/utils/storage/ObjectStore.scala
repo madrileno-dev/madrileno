@@ -2,6 +2,7 @@ package madrileno.utils.storage
 
 import cats.effect.IO
 import fs2.Stream
+import madrileno.utils.db.transactor.NoOpenTransaction
 import org.http4s.headers.`Content-Type`
 import org.http4s.{Headers, Uri}
 import pl.iterators.kebs.opaque.Opaque
@@ -34,21 +35,24 @@ trait ObjectStore {
     key: StorageKey,
     contentType: `Content-Type`,
     body: Stream[IO, Byte]
+  )(using NoOpenTransaction
   ): IO[Long]
   def get(
     key: StorageKey,
     ttl: SignedUrlTtl,
     fileName: Option[String]
+  )(using NoOpenTransaction
   ): IO[ObjectStore.GetResult]
-  def delete(key: StorageKey): IO[Unit]
+  def delete(key: StorageKey)(using NoOpenTransaction): IO[Unit]
   def presignPut(
     key: StorageKey,
     ttl: SignedUrlTtl,
     contentType: `Content-Type`,
     contentLength: Long
+  )(using NoOpenTransaction
   ): IO[PresignedPut]
-  def head(key: StorageKey): IO[Option[ObjectStat]]
-  def fetchBytes(key: StorageKey): IO[Option[ByteVector]]
+  def head(key: StorageKey)(using NoOpenTransaction): IO[Option[ObjectStat]]
+  def fetchBytes(key: StorageKey)(using NoOpenTransaction): IO[Option[ByteVector]]
 }
 
 object ObjectStore {

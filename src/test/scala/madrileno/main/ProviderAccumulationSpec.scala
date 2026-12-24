@@ -4,7 +4,7 @@ import cats.effect.{IO, Resource}
 import fs2.Stream
 import io.opentelemetry.api.OpenTelemetry
 import madrileno.utils.cache.CacheRuntime
-import madrileno.utils.db.transactor.{DB, DBInTransaction, Transactor}
+import madrileno.utils.db.transactor.{DB, DBInTransaction, NoOpenSession, Transactor}
 import madrileno.utils.events.bus.EventBusRuntime
 import madrileno.utils.events.outbox.{OutboxConfig, OutboxModule, OutboxSubscription, OutboxSubscriptionProvider, Reaction}
 import madrileno.utils.featureflag.FeatureFlagModule
@@ -21,9 +21,9 @@ import skunk.data.{Identifier, Notification}
 class ProviderAccumulationSpec extends AnyFunSpec with Matchers {
 
   private val stubTransactor: Transactor = new Transactor {
-    override def inTransaction[A](f: DBInTransaction[A]): IO[A]         = IO.raiseError(new NotImplementedError())
-    override def inSession[A](f: DB[A]): IO[A]                          = IO.raiseError(new NotImplementedError())
-    override def notify(channel: Identifier, payload: String): IO[Unit] = IO.raiseError(new NotImplementedError())
+    override def inTransaction[A](f: DBInTransaction[A])(using NoOpenSession): IO[A] = IO.raiseError(new NotImplementedError())
+    override def inSession[A](f: DB[A])(using NoOpenSession): IO[A]                  = IO.raiseError(new NotImplementedError())
+    override def notify(channel: Identifier, payload: String): IO[Unit]              = IO.raiseError(new NotImplementedError())
     override def listen(channel: Identifier, maxQueued: Int): Resource[IO, Stream[IO, Notification[String]]] =
       Resource.raiseError[IO, Stream[IO, Notification[String]], Throwable](new NotImplementedError())
   }
