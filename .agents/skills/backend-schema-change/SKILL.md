@@ -36,7 +36,7 @@ Done when:
 
 * `./scripts/app.scala migrate` applies it
 * `sbt --client "testOnly <pkg>.<module>.repositories.*"` passes
-* `sbt --client "testOnly <pkg>.sourcechecks.HandWrittenSqlSpec"` passes
+* `sbt --client "testOnly <pkg>.sourcechecks.*"` passes
 
 Detail: doc `database` (tables, filters, updating, hand-written SQL,
 migrations).
