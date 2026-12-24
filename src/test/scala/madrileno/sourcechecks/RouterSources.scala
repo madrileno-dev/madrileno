@@ -19,6 +19,7 @@ private[sourcechecks] object RouterSources {
   val Parameter: String = "{}"
 
   private val Methods      = Set("get", "post", "put", "patch", "delete", "head", "options")
+  private val PathEnds     = Set("pathEnd", "pathEndOrSingleSlash", "pathSingleSlash")
   private val WholePath    = Set("path", "pathSuffix", "rawPath")
   private val PathMatchers = WholePath ++ Set("pathPrefix", "rawPathPrefix")
   private val CodeFormat   = "[a-z][a-z0-9]*(-[a-z0-9]+)*".r
@@ -33,12 +34,19 @@ private[sourcechecks] object RouterSources {
     def isRoute: Boolean = readsPath && (method.nonEmpty || wholePath)
   }
 
-  def routes(source: ParsedSource): List[DeclaredRoute] = routesIn(source.tree, Matched(), source.path)
+  def routes(source: ParsedSource): List[DeclaredRoute] =
+    if (defines(source, "path")) Nil else routesIn(source.tree, Matched(), source.path)
 
-  def errorCalls(source: ParsedSource): List[ErrorCall] = source.tree.collect {
-    case call @ Term.Apply.After_4_6_0(ErrorHelper(), arguments) if arguments.values.sizeIs > 1 =>
-      ErrorCall(codeOf(arguments.values), source.path, call.pos.startLine + 1)
-  }
+  def errorCalls(source: ParsedSource): List[ErrorCall] =
+    if (defines(source, "error")) Nil
+    else
+      source.tree.collect {
+        case call @ Term.Apply.After_4_6_0(ErrorHelper(), arguments) if arguments.values.sizeIs > 1 =>
+          ErrorCall(codeOf(arguments.values), source.path, call.pos.startLine + 1)
+      }
+
+  private def defines(source: ParsedSource, function: String): Boolean =
+    source.tree.collect { case defn: Defn.Def if defn.name.value == function => defn }.nonEmpty
 
   private def routesIn(
     tree: Tree,
@@ -70,9 +78,10 @@ private[sourcechecks] object RouterSources {
       alternatives(left).flatMap(outer => alternatives(right).map(outer.and))
     case Term.ApplyInfix.After_4_6_0(left, Term.Name("|"), _, Term.ArgClause(List(right), _)) =>
       alternatives(left) ++ alternatives(right)
-    case Term.Name(name) if Methods(name) => List(Matched(method = Some(name.toUpperCase)))
-    case PathDirective(matcher)           => List(matcher)
-    case _                                => List(Matched())
+    case Term.Name(name) if Methods(name)  => List(Matched(method = Some(name.toUpperCase)))
+    case Term.Name(name) if PathEnds(name) => List(Matched(readsPath = true, wholePath = true))
+    case PathDirective(matcher)            => List(matcher)
+    case _                                 => List(Matched())
   }
 
   private def segments(matcher: Term): List[String] = matcher match {

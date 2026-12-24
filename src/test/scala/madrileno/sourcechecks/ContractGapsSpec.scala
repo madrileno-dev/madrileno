@@ -18,7 +18,7 @@ class ContractGapsSpec extends AnyWordSpec with Matchers with EitherValues with 
       |paths:
       |  /v1/items:
       |    get:
-      |      summary: get:
+      |      summary: "get:"
       |      responses:
       |        "409":
       |          content:
@@ -71,6 +71,14 @@ class ContractGapsSpec extends AnyWordSpec with Matchers with EitherValues with 
                |}""".stripMargin) shouldBe List("GET /items at 4", "POST /items/{}/copy at 5")
     }
 
+    "be read where a prefix ends next to longer paths" in {
+      routes("""pathPrefix("items") {
+               |  get { pathEndOrSingleSlash { complete(all) } ~ path(Segment) { id => complete(one(id)) } }
+               |}""".stripMargin) shouldBe List("GET /items at 3", "GET /items/{} at 3")
+      routes("""(get & pathPrefix("items" / Segment)) { id => pathEnd { complete(one(id)) } ~ path("bids") { complete(bids(id)) } }""") shouldBe
+        List("GET /items/{} at 2", "GET /items/{}/bids at 2")
+    }
+
     "be read when the method is outside the paths or inside them" in {
       routes("""get { path("a.json")(complete(a)) ~ path("b.html") { complete(b) } } ~ path("c") { put(complete(c)) }""") shouldBe
         List("GET /a.json at 2", "GET /b.html at 2", "PUT /c at 2")
@@ -91,6 +99,8 @@ class ContractGapsSpec extends AnyWordSpec with Matchers with EitherValues with 
       routes("""def versioned = pathPrefix(Segment.as[Version])""") shouldBe Nil
       routes("""pathPrefix("admin") { itemRouter.routes ~ userRouter.routes }""") shouldBe Nil
       routes("""head(key).flatMap(stat => get(key))""") shouldBe Nil
+      routes("""def path(name: String) = root / name
+               |def read(name: String) = Files.readString(path(name))""".stripMargin) shouldBe Nil
     }
   }
 
@@ -110,8 +120,10 @@ class ContractGapsSpec extends AnyWordSpec with Matchers with EitherValues with 
       codes("""error(NotFound, "Not_Found", "Not found")""") shouldBe List(None)
     }
 
-    "not be read from loggers and exceptions" in {
+    "not be read from loggers, exceptions and a function of the file's own" in {
       codes("""logger.error(context, "failed"); sys.error("failed")""") shouldBe Nil
+      codes("""def error(row: Int, message: String) = ImportError(row, message)
+              |def parse(row: Int) = error(row, s"Malformed row $row")""".stripMargin) shouldBe Nil
     }
   }
 
@@ -120,6 +132,17 @@ class ContractGapsSpec extends AnyWordSpec with Matchers with EitherValues with 
       val contract = GeneratedContract.parse(openApi)
       contract.operations.map(_.name) shouldBe List("GET /v1/items", "GET /v1/items/{}", "DELETE /v1/items/{}")
       contract.errorCodes shouldBe Set("step2-taken")
+    }
+
+    "be read when a path is long enough to be written as a key of its own" in {
+      GeneratedContract
+        .parse("""paths:
+                 |  ? "/v1/items/{itemId}"
+                 |  : get:
+                 |      operationId: one
+                 |""".stripMargin)
+        .operations
+        .map(_.name) shouldBe List("GET /v1/items/{}")
     }
 
     "have no gap when it holds every route and code" in {
@@ -132,7 +155,9 @@ class ContractGapsSpec extends AnyWordSpec with Matchers with EitherValues with 
     }
 
     "miss a route that shares its method and path with another one" in {
-      gaps(s"""$covered ~ (get & path("items")) { complete(adminItems) }""") should have size 2
+      val shared = gaps(s"""$covered ~ (get & path("items")) { complete(adminItems) }""")
+      shared should have size 2
+      all(shared) should include("GET /items: declared 2 times, in the contract 1 time(s)")
     }
 
     "miss an error code no spec gets" in {
@@ -151,11 +176,26 @@ class ContractGapsSpec extends AnyWordSpec with Matchers with EitherValues with 
         startWith("DELETE /v1/items/{}: in the contract, but no router declares it")
     }
 
+    "hold a route that is mounted without a version" in {
+      ContractGaps.in(
+        RouterSources.routes(parsed("""(post & path("webhooks" / "stripe")) { complete(ok) }""")),
+        Nil,
+        GeneratedContract(List(Operation("POST", List("webhooks", "stripe"))), Set.empty),
+        Map.empty,
+        Map.empty
+      ) shouldBe Nil
+    }
+
     "leave out what is listed, and only while it is missing" in {
       val router = s"""$covered ~ (post & path("items")) { complete(error(Gone, "step3-gone", "Gone")) }"""
       gaps(router, Map("POST /items" -> "a reason"), Map("step3-gone" -> "a reason")) shouldBe Nil
       gaps(covered, Map("POST /items" -> "a reason"), Map("step3-gone" -> "a reason")).map(_.takeWhile(_ != ':')) shouldBe
         List("POST /items", "step3-gone")
+      gaps(s"""$covered ~ path("mcp") { server.route }""", Map("any method /mcp" -> "a reason")) shouldBe Nil
+      gaps(
+        """(get & path("items")) { complete(error(Conflict, "step2-taken", "Taken")) } ~ (get & path("items" / Segment)) { id => complete(one(id)) }""",
+        Map("DELETE /v1/items/{}" -> "a reason")
+      ) shouldBe Nil
     }
   }
 }
