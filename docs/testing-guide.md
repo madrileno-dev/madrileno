@@ -71,7 +71,7 @@ For services that need SMTP (e.g., `AuthenticationServiceSpec`), also mix in `Te
 
 **`withRollback { ... }`** — wraps the test in a transaction that always rolls back. Zero cleanup, no cross-test pollution. The block receives an implicit `Session[IO]` and `Transaction[IO]`, so repository methods typed as `DBInTransaction` work directly. Use this for most tests.
 
-**`withSession { ... }`** — runs without automatic rollback: each statement commits on its own. Use it for rows that another session has to see. Code that opens its own sessions or transactions, such as a service, is called without a wrapper. These tests must clean up after themselves.
+**`withSession { ... }`** — runs without automatic rollback: each statement commits on its own. Use it for rows that another session has to see. Call code that opens its own sessions or transactions without a wrapper. These tests must clean up after themselves.
 
 The no-rollback mode is not an escape hatch. It's a first-class testing pattern because several real bugs lived at the transaction boundary — code that appeared correct inside a single transaction but failed across session boundaries.
 
