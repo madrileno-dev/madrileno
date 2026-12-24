@@ -41,7 +41,7 @@ object Setup {
       val remoteNote = Option.when(!current.local)(s"PG_HOST is ${current.pgHost}: create the database $database there yourself")
       val leftNote   = current.pgDatabase
         .filter(name => name != baseName && name != database && free(name))
-        .map(name => s"database $name stays on the server until you drop it yourself")
+        .map(name => s"if database $name was created, it stays on the server until you drop it yourself")
       Result(
         env = EnvFile.set(
           env,

@@ -200,7 +200,7 @@ The checks:
 | 6 | Postgres TCP socket open on `PG_PORT` | Reads `.env` for the port (falls back to `.env.sample` if `.env` is missing). |
 | 7 | Database owner | Connects and reads [who owns the database](#who-owns-a-database). Fails when it is another checkout, or when Postgres refuses the user. Skipped when Postgres is down or `PG_HOST` is another machine. |
 | 8–10 | Mailpit / Silo / OpenObserve HTTP health endpoints | `GET /api/v1/info`, `/minio/health/live`, `/healthz` respectively. Skipped, not failed, when the service isn't started: the Postgres-only stack is complete. |
-| 11 | App responding | `GET http://localhost:$PORT/v1/health-check`. Fails when the port belongs to an app in another directory, and names it. Hints `./scripts/app.scala start` on failure, or `~reStart` in an sbt shell to rebuild on save. |
+| 11 | App responding | `GET http://localhost:$PORT/v1/health-check`. Fails when the port belongs to an app in another directory, and names it. Hints `./scripts/app.scala start` on failure, and outside a git worktree also `~reStart` in an sbt shell to rebuild on save. |
 | 12 | Workspace root up to date | Runs `workspace.scala check` on the parent directory when it holds a generated `AGENTS.md`; skipped otherwise. Hints `./scripts/workspace.scala generate`. See [workspace.md](workspace.md). |
 
 ### What it doesn't do
