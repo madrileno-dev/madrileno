@@ -24,6 +24,7 @@ object Collisions {
     mine: Settings,
     others: Map[os.Path, Settings]
   ): Verdict = {
+    val where   = if (checkout.linked) "in the one whose .env was copied from the other" else "there"
     val clashes = others.toList.map((dir, settings) => dir -> shared(mine, settings)).filter(_._2.nonEmpty).sortBy(_._1)
     clashes.find((dir, _) => checkout.main.contains(dir)) match {
       case Some((main, what)) =>
@@ -35,7 +36,7 @@ object Collisions {
         Verdict.Warn(
           clashes
             .map((dir, what) =>
-              s"the worktree in $dir shares ${what.mkString(" and ")} with this checkout: run `./scripts/feature.scala setup` there"
+              s"the worktree in $dir shares ${what.mkString(" and ")} with this checkout: run `./scripts/feature.scala setup` $where"
             )
             .mkString("\n")
         )

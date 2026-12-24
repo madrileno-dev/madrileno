@@ -14,7 +14,7 @@ final class RealSystem(
   grace: FiniteDuration)
     extends Launcher.System {
   private val root     = checkout.root
-  private val database = new DevDatabase(settings, new JdbcDatabaseServer(settings), checkout, os.isDir(_))
+  private val database = new DevDatabase(settings, new JdbcDatabaseServer(settings), checkout, Checkout.existsAt)
 
   private val stateDir  = root / "target" / "app"
   private val pidFile   = stateDir / "app.pid"

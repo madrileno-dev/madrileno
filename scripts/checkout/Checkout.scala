@@ -41,6 +41,8 @@ object Checkout {
     }
   }
 
+  def existsAt(dir: os.Path): Boolean = os.isFile(dir / "build.sbt")
+
   def missingEnv(linked: Boolean): String =
     if (linked) "no .env in this worktree: run `./scripts/feature.scala setup`, which gives it a port and a database of its own"
     else "no .env: `cp .env.sample .env` first"

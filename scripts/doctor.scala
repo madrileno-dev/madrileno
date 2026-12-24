@@ -153,7 +153,7 @@ object Doctor {
     else if (settings.pgDatabase.isEmpty) Check(name, Outcome.Skip("no PG_DATABASE in .env"))
     else if (!postgresUp) Check(name, Outcome.Skip("postgres not reachable"))
     else
-      new DevDatabase(settings, new JdbcDatabaseServer(settings), here, os.isDir(_)).owner() match {
+      new DevDatabase(settings, new JdbcDatabaseServer(settings), here, Checkout.existsAt).owner() match {
         case Left(reason)            => Check(name, Outcome.Fail(detail = reason, hint = "make the PG_ settings in .env match the running Postgres"))
         case Right(None)             => Check(name, Outcome.Pass(s"$database does not exist yet, ./scripts/app.scala start creates it"))
         case Right(Some(Owner.Mine)) => Check(name, Outcome.Pass(s"$database belongs to this checkout"))

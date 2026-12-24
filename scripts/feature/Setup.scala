@@ -51,6 +51,9 @@ object Setup {
     }
   }
 
+  def nextCommand(changed: Boolean, appRunning: Boolean): String =
+    if (changed && appRunning) "./scripts/app.scala restart" else "./scripts/app.scala start"
+
   private def slugFor(
     checkout: Checkout,
     explicitName: Option[String],

@@ -19,8 +19,10 @@ object FeatureMain {
   private val root = os.pwd
 
   @main(doc = "Give this checkout a port and a database of its own: write them to its .env, copied from the main checkout's when there is none.")
-  def setup(@arg(doc = "what to name the database after (default: the branch); required outside a linked worktree") name: Option[String] = None)
-    : Unit = {
+  def setup(
+    @arg(doc = "what to name the database after (default: the branch); outside a linked worktree, required the first time") name: Option[String] =
+      None
+  ): Unit = {
     val here   = checkoutHere()
     val sample = here.root / ".env.sample"
     val target = here.root / ".env"
@@ -44,7 +46,8 @@ object FeatureMain {
         finish(
           0,
           (List(header, s"  app       http://localhost:${result.port}", s"  database  ${result.database}") ++
-            result.notes.map(note => s"note: $note") ++ sbt.map(note => s"note: $note") :+ "next: ./scripts/app.scala start").mkString("\n")
+            result.notes.map(note => s"note: $note") ++ sbt.map(note => s"note: $note") :+ s"next: ${Setup.nextCommand(changed, running)}")
+            .mkString("\n")
         )
     }
   }
@@ -57,12 +60,12 @@ object FeatureMain {
     if (!settings.local) finish(1, s"error: PG_HOST is ${settings.pgHost}: prune only works on a database server on this machine")
     val inUse = (settings :: Collisions.others(here).values.toList).flatMap(_.pgDatabase).toSet
     Prune
-      .run(new JdbcDatabaseServer(settings), databases.value, os.isDir(_), inUse)
+      .run(new JdbcDatabaseServer(settings), databases.value, Checkout.existsAt, inUse)
       .fold(reason => finish(1, s"error: $reason"), lines => finish(0, lines.mkString("\n")))
   }
 
   private def ownedElsewhere(here: Checkout, server: Settings)(database: String): Boolean =
-    new DevDatabase(server.copy(pgDatabase = Some(database)), new JdbcDatabaseServer(server), here, os.isDir(_)).owner() match {
+    new DevDatabase(server.copy(pgDatabase = Some(database)), new JdbcDatabaseServer(server), here, Checkout.existsAt).owner() match {
       case Right(Some(Owner.Other(_))) => true
       case _                           => false
     }

@@ -87,6 +87,15 @@ class CheckoutSuite extends munit.FunSuite {
     assertEquals(Checkout.at(main).others, List(inv))
   }
 
+  test("what scala-cli leaves at the old path of a moved checkout is not a checkout") {
+    val main = repo()
+    assert(Checkout.existsAt(main))
+    val left = dir() / "old"
+    os.makeDir.all(left / "scripts" / ".scala-build")
+    assert(!Checkout.existsAt(left))
+    assert(!Checkout.existsAt(dir() / "never"))
+  }
+
   test("the advice on a shared port or database never moves the main checkout") {
     val worktree = Checkout(os.root / "inv", linked = true, None, None, Nil)
     List(worktree.portAdvice, worktree.databaseAdvice).foreach { advice =>

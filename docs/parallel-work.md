@@ -78,7 +78,7 @@ git worktree remove ../item-library-invoices
 
 `git worktree remove` stops when there are changed or untracked files, but it deletes ignored ones without asking, `.env` and `uploads/` among them. The branch stays.
 
-`prune` never drops anything you didn't name, because a missing directory can also mean that the checkout was moved. In that case run `./scripts/app.scala claim` in its new place.
+`prune` never drops anything you didn't name, because an owner that is gone can also mean that the checkout was moved. In that case run `./scripts/app.scala claim` in its new place.
 
 ## Memory
 

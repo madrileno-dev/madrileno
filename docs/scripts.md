@@ -387,7 +387,7 @@ Every checkout has a database of its own on the shared Postgres. The launcher re
 | --- | --- | --- |
 | does not exist | create it, owned by this checkout | the same |
 | belongs to this checkout | work | works |
-| belongs to another directory that exists | refuse and name it | refuses |
+| belongs to another checkout that is still there | refuse and name it | refuses |
 | has no owner on record, or one that is gone | work | refuses until you run `claim` |
 
 Only creating a database and `claim` write the owner down. The database of the main checkout comes from docker compose, so it has none until you run `claim` there once. When another existing checkout owns the database, `claim` needs `--take-over`, and names that checkout.
@@ -415,7 +415,7 @@ cd ../shop-invoices
 ./scripts/feature.scala setup            # a .env with a port and a database of its own
 ./scripts/app.scala start                # creates the database, migrates, starts
 
-./scripts/feature.scala setup --name pay # name the database yourself; required in a second clone
+./scripts/feature.scala setup --name pay # name the database yourself; required the first time in a second clone
 ./scripts/feature.scala prune            # list databases whose checkout is gone
 ./scripts/feature.scala prune shop_pay   # drop the ones you name
 ```
@@ -432,7 +432,7 @@ cd ../shop-invoices
 
 ### How `prune` works
 
-It reads the owners that `app.scala` records (see [Who owns a database](#who-owns-a-database)) and lists the databases whose directory no longer exists. It drops only what you name, and only from that list; one unknown name and nothing is dropped. A database with an open connection stays. If a checkout was moved rather than removed, run `./scripts/app.scala claim` in its new place instead.
+It reads the owners that `app.scala` records (see [Who owns a database](#who-owns-a-database)) and lists the databases whose directory no longer holds a checkout. It drops only what you name, and only from that list; one unknown name and nothing is dropped. A database with an open connection stays. If a checkout was moved rather than removed, run `./scripts/app.scala claim` in its new place instead.
 
 Exit codes: 0 ok, 1 `setup` has no name to use or no free port, or `prune` could not drop something, 2 bad arguments or not the project root.
 

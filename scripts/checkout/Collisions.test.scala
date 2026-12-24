@@ -34,11 +34,13 @@ class CollisionsSuite extends munit.FunSuite {
   test("the main checkout only warns about a worktree that copied its .env") {
     val message = warning(Collisions.check(primary, mainOnes, Map(inv -> mainOnes, pay -> invOnes)))
     assert(message.contains(inv.toString) && !message.contains(pay.toString), message)
+    assert(message.endsWith("setup` there"), message)
   }
 
   test("two linked worktrees with the same port only warn") {
     val message = warning(Collisions.check(linked, invOnes, Map(main -> mainOnes, pay -> invOnes.copy(pgDatabase = Some("shop_pay")))))
     assert(message.contains(pay.toString) && message.contains("port 20410"), message)
+    assert(message.contains("in the one whose .env was copied") && !message.contains("there"), message)
   }
 
   test("different port and database is Fine") {

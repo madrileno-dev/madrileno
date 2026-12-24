@@ -120,6 +120,12 @@ class SetupSuite extends munit.FunSuite {
     assert(tunnel.notes.exists(_.contains("BASE_URL")), tunnel.notes)
   }
 
+  test("a running app has to be restarted when its .env changed") {
+    assertEquals(Setup.nextCommand(changed = true, appRunning = true), "./scripts/app.scala restart")
+    assertEquals(Setup.nextCommand(changed = true, appRunning = false), "./scripts/app.scala start")
+    assertEquals(Setup.nextCommand(changed = false, appRunning = true), "./scripts/app.scala start")
+  }
+
   test("without a free block it says so") {
     assert(plan(owner = _ => PortOwner.Unknown).left.exists(_.contains("20000")), plan(owner = _ => PortOwner.Unknown))
   }
