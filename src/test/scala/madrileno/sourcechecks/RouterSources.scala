@@ -34,8 +34,21 @@ private[sourcechecks] object RouterSources {
     def isRoute: Boolean = readsPath && (method.nonEmpty || wholePath)
   }
 
-  def routes(source: ParsedSource): List[DeclaredRoute] =
+  private final case class NamedPaths(byName: Map[String, Term])
+
+  def routes(source: ParsedSource): List[DeclaredRoute] = {
+    given NamedPaths = namedPaths(source)
     if (defines(source, "path")) Nil else routesIn(source.tree, Matched(), source.path)
+  }
+
+  private def namedPaths(source: ParsedSource): NamedPaths = NamedPaths(
+    source.tree
+      .collect { case Defn.Val(_, List(Pat.Var(name)), _, path @ (_: Lit.String | Term.ApplyInfix.After_4_6_0(_, Term.Name("/"), _, _))) =>
+        name.value -> path
+      }
+      .groupMap(_._1)(_._2)
+      .collect { case (name, List(path)) => name -> path }
+  )
 
   def errorCalls(source: ParsedSource): List[ErrorCall] =
     if (defines(source, "error")) Nil
@@ -52,6 +65,7 @@ private[sourcechecks] object RouterSources {
     tree: Tree,
     outer: Matched,
     source: String
+  )(using NamedPaths
   ): List[DeclaredRoute] = {
     def declared(matched: Matched): List[DeclaredRoute] =
       if (matched.isRoute) List(DeclaredRoute(matched.method, matched.path, source, tree.pos.startLine + 1)) else Nil
@@ -73,7 +87,7 @@ private[sourcechecks] object RouterSources {
     }
   }
 
-  private def alternatives(directive: Term): List[Matched] = directive match {
+  private def alternatives(directive: Term)(using NamedPaths): List[Matched] = directive match {
     case Term.ApplyInfix.After_4_6_0(left, Term.Name("&"), _, Term.ArgClause(List(right), _)) =>
       alternatives(left).flatMap(outer => alternatives(right).map(outer.and))
     case Term.ApplyInfix.After_4_6_0(left, Term.Name("|"), _, Term.ArgClause(List(right), _)) =>
@@ -84,10 +98,11 @@ private[sourcechecks] object RouterSources {
     case _                                 => List(Matched())
   }
 
-  private def segments(matcher: Term): List[String] = matcher match {
+  private def segments(matcher: Term)(using named: NamedPaths): List[String] = matcher match {
     case Term.ApplyInfix.After_4_6_0(left, Term.Name("/"), _, Term.ArgClause(List(right), _)) => segments(left) ++ segments(right)
     case Lit.String(segment)                                                                  => List(segment)
-    case _                                                                                    => List(Parameter)
+    case Term.Name(name) if named.byName.contains(name) => segments(named.byName(name))(using NamedPaths(named.byName - name))
+    case _                                              => List(Parameter)
   }
 
   private def codeOf(arguments: List[Term]): Option[String] =
@@ -97,7 +112,7 @@ private[sourcechecks] object RouterSources {
       .collect { case Lit.String(code) if CodeFormat.matches(code) => code }
 
   private object PathDirective {
-    def unapply(tree: Tree): Option[Matched] = tree match {
+    def unapply(tree: Tree)(using NamedPaths): Option[Matched] = tree match {
       case Term.Apply.After_4_6_0(Term.Name(name), Term.ArgClause(List(matcher), _)) if PathMatchers(name) =>
         Some(Matched(path = segments(matcher), readsPath = true, wholePath = WholePath(name)))
       case _ => None

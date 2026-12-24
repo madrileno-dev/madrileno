@@ -89,6 +89,14 @@ class ContractGapsSpec extends AnyWordSpec with Matchers with EitherValues with 
         List("PUT /a at 2", "PUT /b at 2", "PATCH /a at 2", "PATCH /b at 2")
     }
 
+    "be read from a path that the same file keeps in a val" in {
+      routes(
+        """val item = "items" / JavaUUID.as[ItemId]
+               |val route = (get & path(item)) { id => complete(one(id)) } ~ (get & path(item / "bids")) { id => complete(bids(id)) }""".stripMargin
+      ) shouldBe
+        List("GET /items/{} at 3", "GET /items/{}/bids at 3")
+    }
+
     "have no method when it isn't there to read" in {
       routes("""path("items") { complete(all) }""") shouldBe List("any method /items at 2")
       routes("""val items = path("items")
@@ -192,6 +200,19 @@ class ContractGapsSpec extends AnyWordSpec with Matchers with EitherValues with 
       webhookGaps("""(get & path("webhooks" / "status")) { complete(ok) }""") shouldBe Nil
       webhookGaps("""(get & path("webhooks" / "status")) { complete(ok) } ~ (get & path("status")) { complete(ok) }""") shouldBe
         List("ItemRouter.scala:2 GET /status: no router spec puts this route in the contract")
+    }
+
+    "hold a route that another file mounts under a longer prefix" in {
+      def shopGaps(router: String) = ContractGaps.in(
+        RouterSources.routes(parsed(router)),
+        Nil,
+        GeneratedContract(List(Operation("GET", List("v1", "shops", "{}", "items", "{}"))), Set.empty),
+        Map.empty,
+        Map.empty
+      )
+      shopGaps("""(get & path("items" / Segment)) { id => complete(one(id)) }""") shouldBe Nil
+      shopGaps("""(get & path("items" / Segment)) { id => complete(one(id)) } ~ (get & path(Segment)) { id => complete(shop(id)) }""") shouldBe
+        List("ItemRouter.scala:2 GET /{}: no router spec puts this route in the contract")
     }
 
     "leave out what is listed, and only while it is missing" in {

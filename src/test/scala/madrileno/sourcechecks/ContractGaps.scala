@@ -11,7 +11,7 @@ private[sourcechecks] object ContractGaps {
     val declared = routes.flatMap(route => route.method.map(method => Operation(method, route.path) -> route)).groupMap(_._1)(_._2)
 
     def routeOf(operation: Operation): Operation =
-      if (declared.contains(operation)) operation else operation.copy(path = operation.path.drop(1))
+      operation.path.tails.map(path => operation.copy(path = path)).find(declared.contains).getOrElse(operation)
 
     val withoutMethod = routes.filter(_.method.isEmpty).map { route =>
       route.name -> (s"${at(route)}: write the method and the path as directives of the route, like (get & path(...)), " +
