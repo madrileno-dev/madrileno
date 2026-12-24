@@ -176,6 +176,7 @@ scheduler {
   retry-max-delay         = 1h        # cap on retry delay
   max-retries             = ${?…}     # optional: drop the task after N consecutive failures
   overdue-after           = 5m        # a row due longer than this is Overdue in /admin/jobs.json; Inf turns it off
+  delete-unresolved-after = 14d       # a row due longer than this is deleted if its task isn't registered
 }
 ```
 
@@ -215,12 +216,14 @@ trait MyModule extends RecurringTaskProvider with OneTimeTaskProvider {
 - **Process crash mid-task.** Heartbeats stop. After `missed-heartbeat-limit` heartbeat intervals, another scheduler revives the row. The task runs again from scratch — the assumption is that tasks are idempotent, so retry-from-scratch is the recovery model.
 - **Transient task failure.** Caught, logged, scheduled for retry with backoff. After the task's `maxRetries` (falling back to the global `max-retries`, if configured), the row is removed and its `onAbandon` hook runs in the same transaction; without a cap, retries continue indefinitely.
 - **Multiple scheduler instances.** `SELECT … FOR UPDATE SKIP LOCKED` ensures only one instance picks any given row. Heartbeat `(scheduler_name, ...)` lets the dead-execution loop tell "alive elsewhere" from "actually dead".
-- **A task whose payload no longer parses.** When `pickAndMark` returns rows whose payloads can't be decoded against any registered descriptor, those rows are deleted with an error log — the task type was renamed or removed and the orphaned row would otherwise loop forever.
+- **A row whose task isn't registered here.** An instance picks only rows of tasks it knows. The others wait for an instance that has the task, such as the new version during a rolling deploy, or this one once a task left out by mistake is wired in. The scheduler logs a warning the first time it sees each such task name due, and the report lists the rows as orphaned. Once a row has been due for longer than `delete-unresolved-after` (`SCHEDULER_DELETE_UNRESOLVED_AFTER`), it is deleted with an error log.
+- **A payload that can't be read.** It counts as a failed run: the row keeps its payload and is retried with backoff, so it runs once a version that can read it is deployed. Retry caps don't apply to it, since `onAbandon` needs the payload.
 
 ## Failure modes you have to handle yourself
 
 - **Non-idempotent tasks.** A task that gets retried after a crash mid-run will run twice. Make tasks idempotent. The image variant generator uses `INSERT … ON CONFLICT DO NOTHING` so re-runs don't violate constraints; analyzers check `analyzedAt.isEmpty` first.
-- **Payload schema evolution.** Once a task is enqueued, its payload sits in the table as JSON until it's picked up. If you change the payload's schema before old rows drain, decoding fails. Either keep payloads backwards-compatible or drop the old task type and let the orphaned-row cleanup do its job.
+- **Payload schema evolution.** Once a task is enqueued, its payload sits in the table as JSON until it's picked up. If you change the payload's schema before old rows drain, they fail and retry until a version that can read them runs. Keep the decoder backwards-compatible (a new field as an `Option`, or a hand-written decoder), or rewrite the rows in a migration. That includes recurring tasks: a restart keeps the payload in the row and never replaces it with the one in the code.
+- **Removing or renaming a task.** Its rows stay until `delete-unresolved-after`, and the report is `Unhealthy` while any of them is overdue. Delete them yourself once no running version schedules the task.
 
 ## The admin UI
 
@@ -248,7 +251,7 @@ Each row's `health` is one of:
 | `Failing` | The last run failed and the row retries (`consecutiveFailures` > 0). |
 | `Overdue` | Not picked, and due longer ago than `scheduler.overdue-after` (`SCHEDULER_OVERDUE_AFTER`, default `5m`; `Inf` turns it off). Nothing is picking rows up: no scheduler is running, or all its slots are busy. Keep it well above `polling-interval`, since an idle scheduler takes up to one interval to notice a due row. Takes precedence over `Failing`, since a retry nobody picks up points at the scheduler, not the task. |
 | `Stalled` | Picked, but no heartbeat for `heartbeat-interval` × `missed-heartbeat-limit`. The instance running it died; another scheduler revives such rows, and with none running it stays here. |
-| `Missing` | A registered recurring task with no row at all. Rows are written when a scheduler starts, so either none has started with this task, or the scheduler deleted the row: after the last retry failed (when `scheduler.max-retries` is set in config), or when the schedule has no next run. During a rolling deploy, an older instance that doesn't know a newly added task deletes its row as unknown. It comes back at the next start. |
+| `Missing` | A registered recurring task with no row at all. Rows are written when a scheduler starts, so either none has started with this task, or the scheduler deleted the row: after the last retry failed (when `scheduler.max-retries` is set in config), or when the schedule has no next run. It comes back at the next start. |
 
 The HTTP status is 200 whatever the verdict, since the report itself succeeded; a monitor alerts on `status`. Read-only — no buttons to trigger, retry, or delete; you'd add those routes yourself if you need them. It shares the `/admin` Basic-Auth subtree with the other admin routes (config, loggers, thread and heap dumps, feature flags); gate it with a strong `ADMIN_PASSWORD`.
 
