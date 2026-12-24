@@ -55,9 +55,13 @@ Two branches can both add a `V7` without a conflict in git, because the files ha
 ```bash
 git fetch && git rebase origin/main
 git mv src/main/resources/db/migration/V7__invoices.sql src/main/resources/db/migration/V8__invoices.sql
+git commit -m "Move the invoices migration to V8"
 ./scripts/app.scala stop
 ./scripts/app.scala migrate --reset
+git push --force-with-lease        # once the tests pass
 ```
+
+The rebase rewrites the branch, so one that you pushed before needs the forced push. `--force-with-lease` refuses when somebody else has pushed to it in the meantime.
 
 `migrate --reset` drops everything in this checkout's own database and applies all migrations again. It is needed because the database has already recorded your migration as `V7`. Do this only with a migration that was never applied outside a dev database. One that is on `main` stays as it is, and a fix is a new migration.
 
@@ -77,6 +81,8 @@ git worktree remove ../item-library-invoices
 ```
 
 `git worktree remove` stops when there are changed or untracked files, but it deletes ignored ones without asking, `.env` and `uploads/` among them. The branch stays.
+
+A worktree made by `claude --worktree` is locked while its session is open, and can stay locked after it, for example after `claude -p`. Git then refuses to remove it. When the session is over, run `git worktree unlock <path>` first.
 
 `prune` never drops anything you didn't name, because an owner that is gone can also mean that the checkout was moved. In that case run `./scripts/app.scala claim` in its new place.
 

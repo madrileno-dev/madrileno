@@ -230,8 +230,8 @@ It reads source only: no compile, no running app, no database. It works on a bra
 
 ```bash
 ./scripts/architecture.scala                          # the working tree → target/architecture/architecture.html
-./scripts/architecture.scala --diff main              # what changed since main → target/architecture/architecture-diff.html
-./scripts/architecture.scala --diff main --mermaid    # the same diff as Mermaid, for a PR description
+./scripts/architecture.scala --diff origin/main       # what changed since main → target/architecture/architecture-diff.html
+./scripts/architecture.scala --diff origin/main --mermaid   # the same diff as Mermaid, for a PR description
 ./scripts/architecture.scala --mermaid                # the whole map as Mermaid
 ./scripts/architecture.scala --project ../other-app   # another checkout
 ./scripts/architecture.scala --out /tmp/map.html      # write the HTML elsewhere
@@ -242,7 +242,7 @@ It reads source only: no compile, no running app, no database. It works on a bra
 
 In the JSON, module ids, a module's `files` and `changedFiles`, a component's `file`, `changedOutside` and the `definedIn` of topics and events are paths below the project's package directory, and migrations are paths below `src/main/resources/db/migration`. Every `loc.path` is a path from the project directory.
 
-`--diff <ref>` compares the merge-base of `<ref>` and `HEAD` (what a GitHub pull request compares against) with the working tree, uncommitted and untracked files included. The base revision is read from a temporary copy; the working tree, index and branches are left alone. Modules and files are matched by their path below the project's package, so a diff across `init-project`'s rename still lines up. Tables are matched by their SQL name, topics and events by their name, tasks by their module and name, and migrations by their file. It needs the history back to the merge-base, so in CI check out with full history, such as `fetch-depth: 0` for `actions/checkout`.
+`--diff <ref>` compares the merge-base of `<ref>` and `HEAD` (what a GitHub pull request compares against) with the working tree, uncommitted and untracked files included. Run `git fetch` first and use `origin/main`: all worktrees of a clone share its local `main`, which is as old as the last pull, and after a rebase the diff would count features merged since then as yours. The base revision is read from a temporary copy; the working tree, index and branches are left alone. Modules and files are matched by their path below the project's package, so a diff across `init-project`'s rename still lines up. Tables are matched by their SQL name, topics and events by their name, tasks by their module and name, and migrations by their file. It needs the history back to the merge-base, so in CI check out with full history, such as `fetch-depth: 0` for `actions/checkout`.
 
 The HTML is one file. It has:
 - the metrics
@@ -401,6 +401,7 @@ Exit codes: 0 ok, 1 the app is not in the asked-for state or failed to get there
 ### What it doesn't do
 
 - It doesn't watch sources. Rerun `restart` after a change, or use `~reStart` in an sbt shell.
+- It doesn't protect the running app from sbt. The app runs from the class files in `target/`, and a compile replaces them. If the app needs a class at that moment, it dies with a `NoClassDefFoundError`: `start` it again, and don't compile or test while you are trying it out.
 - It doesn't start the compose stack. `doctor.scala` tells you what is missing.
 - It doesn't guard `~reStart` or `runMain MigrateMain`: those use whatever `.env` names. Run every checkout but the main one through the launcher.
 - It doesn't manage the sbt server. `sbt --client shutdown` still stops that one, and no longer takes the app down with it.

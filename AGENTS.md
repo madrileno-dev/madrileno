@@ -43,21 +43,24 @@ Use these skills instead of rebuilding the steps from existing modules:
 * run the app with `./scripts/app.scala`, in the foreground: `start` compiles,
   applies pending migrations and returns once the health check answers, or
   exits 1 with the log tail; `restart` after a code or `.env` change; `stop`,
-  `status`, `logs`, `migrate`. If the port belongs to another checkout, never
-  test against that app: in a linked worktree run `setup`, elsewhere tell the
-  user. If `start` reports an app of this checkout that it did not start, a
-  developer's `~reStart` loop owns the port: use that app and leave it alone
-* when another branch was merged before yours: rebase, and if your migration's
-  number is taken, `git mv` it to the next free one, stop the app and run
-  `./scripts/app.scala migrate --reset`. Then run the tests again (doc
-  `parallel-work`)
+  `status`, `logs`, `migrate`. Don't run sbt while you are trying the app out:
+  a compile replaces the classes it runs from and can crash it. If the port
+  belongs to another checkout, never test against that app: in a linked
+  worktree run `setup`, elsewhere tell the user. If `start` reports an app of
+  this checkout that it did not start, a developer's `~reStart` loop owns the
+  port: use that app and leave it alone
+* when another branch was merged before yours: rebase onto `origin/main`, and if
+  your migration's number is taken, `git mv` it to the next free one, stop the
+  app and run `./scripts/app.scala migrate --reset`. Then run the tests again,
+  and push with `--force-with-lease` (doc `parallel-work`)
 * while working, run only the specs for what you changed:
   `sbt --client "testOnly <pkg>.<module>.*"`. Before committing, once:
   `sbt --client "scalafmtAll; scalafixAll; Test/verifyAll"` (format check,
   compile, every suite, error codes in the contract)
 * after adding or moving modules, services, repositories, events or tables:
-  `./scripts/architecture.scala --diff main --mermaid`; fix the new warnings
-  and unclassified items, and paste the output into the PR description
+  `git fetch` and `./scripts/architecture.scala --diff origin/main --mermaid`
+  (the local `main` may be out of date); fix the new warnings and unclassified
+  items, and paste the output into the PR description
 * write long command output to a file under `target/agent-logs/`, not `/tmp`:
   sessions in other worktrees use the same `/tmp` names
 * stop what you started: the app `./scripts/app.scala stop`, the sbt server
