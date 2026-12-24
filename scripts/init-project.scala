@@ -4,6 +4,7 @@
 //> using jvm 21
 //> using toolkit default
 //> using dep com.lihaoyi::mainargs:0.7.8
+//> using file init
 //> using mainClass InitProject
 
 // Rename this project from `madrileno` to `<name>`, swap the package, and delete
@@ -18,6 +19,7 @@
 //
 // After: `sbt compile`. If anything's off, `git checkout .` reverts.
 
+import init.Rename
 import mainargs.{Flag, ParserForMethods, arg, main}
 
 import java.util.regex.Matcher
@@ -126,26 +128,25 @@ object InitProject {
     // Markers must occupy their own line (with optional indentation). Anchoring keeps
     // the regex from eating prose in docs that mentions the marker strings inline.
     val auctionBlock = """(?ms)^[ \t]*// scripts:auction-block-start[ \t]*\r?\n.*?^[ \t]*// scripts:auction-block-end[ \t]*\r?\n?""".r
-    // docs/mcp.md documents the MCP system itself — its `madrileno` references (tool names, the
-    // upstream repo URL in the `.madrileno-ref` example, package paths in the example query)
-    // are intentional and must not be renamed. Skip the file from the rewrite pass.
-    val mcpDoc  = root / "docs" / "mcp.md"
-    val touched = os
+    // docs/mcp.md and docs/updating-from-upstream.md describe the template and its MCP server, so
+    // their `madrileno` references (tool names, repo URL, upstream paths in example queries)
+    // are intentional and must not be renamed. Skip both in the rewrite pass.
+    val upstreamDocs = Set("mcp.md", "updating-from-upstream.md").map(root / "docs" / _)
+    val touched      = os
       .walk(root)
       .filter(p => os.isFile(p, followLinks = false))
       .filter(p => !p.relativeTo(root).segments.exists(SkipDirs.contains))
       .filter(p => !BinaryExts.contains(p.ext.toLowerCase))
-      .filter(p => p != mcpDoc)
+      .filter(p => !upstreamDocs.contains(p))
       .flatMap { p =>
         val original    = os.read(p)
         val transformed = auctionBlock
           .replaceAllIn(original, "")
           .replaceAll("""(?m)^import madrileno\.auction\..*\r?\n""", "")
           .replaceAll("""(?m)^[ \t]*with AuctionModule[ \t]*\r?\n""", "")
-          .replace("madrileno.", s"$packageName.")
-          .replaceAll("""\bmadrileno\b""", Matcher.quoteReplacement(name))
-        if (transformed != original) {
-          os.write.over(p, transformed)
+        val renamed = Rename(name, packageName)(transformed)
+        if (renamed != original) {
+          os.write.over(p, renamed)
           Some(p)
         } else None
       }
@@ -233,13 +234,15 @@ object InitProject {
     // `org.http4s.MediaType`) in shared files like TestData.scala. scalafix's RemoveUnused +
     // OrganizeImports.removeUnused clears them. Two passes because removing one import can
     // make another unused (cascading). One-time cost on init; bundling it here means the user
-    // gets a green `sbt testFull` on the very next command.
-    println("Running scalafix to clean up auction-leftover imports (this takes a minute on first run)...")
-    val scalafix = os.proc("sbt", "scalafixAll; scalafixAll").call(cwd = root, check = false, stdout = os.Inherit, stderr = os.Inherit)
-    if (scalafix.exitCode != 0) {
+    // gets a green `sbt testFull` on the very next command. The formatter runs last, because
+    // removed blocks and a name of another length move alignment and line breaks.
+    val cleanup = "scalafixAll; scalafixAll; scalafmtSbt; scalafmtAll"
+    println("Cleaning up auction-leftover imports and formatting (this takes a minute on first run)...")
+    val sbt = os.proc("sbt", cleanup).call(cwd = root, check = false, stdout = os.Inherit, stderr = os.Inherit)
+    if (sbt.exitCode != 0) {
       println()
-      println("⚠ scalafix didn't complete cleanly. The rename + auction deletion still applied; you can re-run scalafix manually:")
-      println("  sbt 'scalafixAll; scalafixAll'")
+      println("⚠ The cleanup didn't complete. The rename + auction deletion still applied; you can run it again:")
+      println(s"  sbt '$cleanup'")
     }
 
     println()
