@@ -45,7 +45,12 @@ private[sourcechecks] object TableColumns {
         .find(_.getName == "MODULE$")
         .map(_.get(table))
         .collect { case instance: Table[?] => instance }
-        .toRight(ColumnMismatch(table.getName, "only an object can be read, at the top level or inside another object. Move the table there"))
+        .toRight(
+          ColumnMismatch(
+            table.getName,
+            "only an object can be read, at the top level or inside another object. Move the table there, or make a base class abstract"
+          )
+        )
     }
 
   def declaredBy(table: Table[?]): List[DeclaredColumn] = {
