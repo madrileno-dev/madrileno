@@ -5,9 +5,8 @@ import fs2.Stream
 import madrileno.auction.domain.*
 import madrileno.auction.repositories.{AuctionImageRepository, AuctionRepository}
 import madrileno.auction.routers.dto.*
-import madrileno.auth.domain.AuthContext
 import madrileno.support.{BaseRouteSpec, TestApplicationLoader, TestData}
-import madrileno.user.domain.{User, UserId}
+import madrileno.user.domain.{AuthContext, User, UserId}
 import madrileno.utils.db.transactor.DB
 import madrileno.utils.http.Error
 import madrileno.utils.imaging.{Height, ImageFormat, Width}
@@ -58,7 +57,7 @@ class AuctionImageRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       auctionId = auction.id,
       storageKey = StorageKey(s"auctions/${auction.id}/images/${TestData.randomAuctionImageId()}"),
       fileName = fileName,
-      contentType = jpeg,
+      contentType = ContentType("image/jpeg"),
       sizeBytes = SizeBytes(bytes.length.toLong),
       position = position
     )

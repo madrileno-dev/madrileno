@@ -2,8 +2,8 @@ package madrileno.utils.featureflag.routers
 
 import cats.effect.IO
 import io.circe.Json
-import madrileno.auth.domain.AuthContext
 import madrileno.support.{BaseRouteSpec, TestApplicationLoader, TestData}
+import madrileno.user.domain.AuthContext
 import madrileno.utils.featureflag.domain.*
 import madrileno.utils.featureflag.routers.dto.ClientFlagsDto
 import madrileno.utils.featureflag.services.{CreateFlagCommand, CreateFlagResult, CreateSegmentCommand, RuleData}

@@ -5,14 +5,12 @@ import cats.effect.unsafe.implicits.global
 import com.comcast.ip4s.IpAddress
 import io.circe.Json
 import madrileno.auction.domain.*
-import madrileno.auth.domain.{AuthContext, *}
+import madrileno.auth.domain.*
 import madrileno.user.domain.*
 import madrileno.utils.crypto.{RandomSecret, UuidV7}
 import madrileno.utils.featureflag.domain.*
 import madrileno.utils.imaging.{Height, ImageFormat, Width}
 import madrileno.utils.storage.StorageKey
-import org.http4s.MediaType
-import org.http4s.headers.`Content-Type`
 
 import java.net.URI
 import java.time.{Duration, Instant}
@@ -187,7 +185,7 @@ object TestData {
     auctionId: AuctionId = randomAuctionId(),
     storageKey: StorageKey = StorageKey(s"auctions/test/images/${randomUuid()}"),
     fileName: String = "wine.jpg",
-    contentType: `Content-Type` = `Content-Type`(MediaType.image.jpeg),
+    contentType: ContentType = ContentType("image/jpeg"),
     sizeBytes: SizeBytes = SizeBytes(1024L),
     position: ImagePosition = ImagePosition(0),
     uploadedAt: Instant = Instant.now(),

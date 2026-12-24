@@ -7,8 +7,6 @@ import madrileno.utils.db.dsl.*
 import madrileno.utils.db.transactor.{DB, DBInTransaction}
 import madrileno.utils.imaging.{Height, ImageFormat, Width}
 import madrileno.utils.storage.StorageKey
-import org.http4s.Header
-import org.http4s.headers.`Content-Type`
 import skunk.*
 import skunk.codec.all.*
 import skunk.implicits.*
@@ -20,7 +18,7 @@ private[repositories] final case class AuctionImageRow(
   auctionId: AuctionId,
   storageKey: StorageKey,
   fileName: String,
-  contentType: `Content-Type`,
+  contentType: ContentType,
   sizeBytes: SizeBytes,
   position: ImagePosition,
   uploadedAt: Instant,
@@ -47,15 +45,11 @@ private[repositories] object AuctionImageRowTable
     with IdTable[AuctionImageRow, AuctionImageId]
     with SoftDeleteTable
     with ForeignIdTable[AuctionId] {
-  private val contentTypeCodec: Codec[`Content-Type`] = text.imap { s =>
-    `Content-Type`.parse(s).getOrElse(throw new IllegalStateException(s"Invalid content-type in DB: $s"))
-  }(Header[`Content-Type`].value)
-
   override val id: Column[AuctionImageId]         = column("id", uuid.as[AuctionImageId])
   val auctionId: Column[AuctionId]                = column("auction_id", uuid.as[AuctionId])
   val storageKey: Column[StorageKey]              = column("storage_key", text.as[StorageKey])
   val fileName: Column[String]                    = column("file_name", text)
-  val contentType: Column[`Content-Type`]         = column("content_type", contentTypeCodec)
+  val contentType: Column[ContentType]            = column("content_type", text.as[ContentType])
   val sizeBytes: Column[SizeBytes]                = column("size_bytes", int8.as[SizeBytes])
   val position: Column[ImagePosition]             = column("position", int4.as[ImagePosition])
   val uploadedAt: Column[Instant]                 = column("uploaded_at", timestamptz.asInstant)

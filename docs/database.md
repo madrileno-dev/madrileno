@@ -57,7 +57,7 @@ private[repositories] final case class AuctionImageRow(
   auctionId: AuctionId,
   storageKey: StorageKey,
   fileName: String,
-  contentType: `Content-Type`,
+  contentType: ContentType,
   sizeBytes: SizeBytes,
   position: ImagePosition,
   uploadedAt: Instant,
@@ -90,7 +90,7 @@ Three things to know:
 
 - **Codec adapters**, all available inside a `Table` object with skunk's `skunk.codec.all.*` imported:
   - `uuid.as[AuctionImageId]`, `text.as[StorageKey]`, `int4.as[ImagePosition]`: a skunk codec lifted to an opaque type.
-  - `text.asEnum[Status]`: a Scala 3 enum stored as its case name (`TEXT` column, see `FeatureFlagRepository`).
+  - `text.asEnum[Status]`: a Scala 3 enum stored as its case name (`TEXT` column, see `FeatureFlagRepository`). Its migration lists the case names in a constraint, `CHECK (status IN ('Open', 'Closed'))`. A row with a name the enum doesn't have fails to decode, so changing the cases takes more than one deploy (see [deployment.md](deployment.md#migrations-are-a-separate-step)).
   - `timestamptz.asInstant`: `TIMESTAMPTZ` as `Instant`.
   - `.opt`: a nullable column as `Option[A]`.
   - `listOf(text.as[Tag])`: a Postgres array as `List[A]`.
@@ -279,7 +279,7 @@ Three rules:
 
 1. **Never modify a migration that's been merged to `main`.** Flyway hashes every applied script; changing one breaks startup with a checksum error in any environment that already ran it. If you need to change something, add a new `V(n+1)__…` migration.
 2. **Migrations are forward-only.** The template doesn't ship a "down" migration mechanism. If you need to undo something, write a new migration that does the undoing.
-3. **Schema changes are domain changes.** Adding a column means updating `Row`, `RowTable.mapping`, and the domain class together. Don't ship one without the others.
+3. **Schema changes are domain changes.** Adding a column means updating `Row`, `RowTable.mapping`, and the domain class together. `TableColumnsSpec` compares every `Table` object with the migrated schema and fails on a column the schema doesn't have, on a `NOT NULL` column without a default that no `Table` maps, on a type or nullability that differs, and on a `CHECK (status IN (…))` that allows a value the column's codec can't read, as after an enum lost a case.
 
 For the rare case where you need to back out a bad migration in dev: `docker compose down -v` wipes the volume; `runMain madrileno.main.MigrateMain` reapplies from scratch.
 

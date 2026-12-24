@@ -6,7 +6,7 @@ The [manifesto](https://madrileno.dev/manifesto/) covers the why: what a small t
 
 ## Domain-first
 
-The domain describes what the business does. It does not describe how data moves over the wire, how it's stored, or what serializer is in fashion this year. Domain types live in their own package and depend on nothing infrastructure-shaped.
+The domain describes what the business does. It does not describe how data moves over the wire, how it's stored, or what serializer is in fashion this year. Domain types live in their own package and depend on nothing infrastructure-shaped. They may hold any value, whichever library it comes from (`IpAddress`, `StorageKey`, circe's `Json`), but run no effects and know no codecs, HTTP or database types; `DomainPuritySpec` checks it.
 
 The practical consequence: when you need a JSON encoder or a SQL codec, write it next to the consumer, not next to the domain type. Routes know about JSON. Repositories know about rows. The domain doesn't have to learn either.
 

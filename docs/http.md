@@ -53,7 +53,10 @@ The two methods are conventional, not enforced: `routes` for public routes (matc
 
 - **`Directives` and `WebSocketDirectives` from stir.** `path`, `get`, `post`, `entity(as[T])`, `parameters(...)`, `complete`, `~` (route concatenation), `&` (directive concatenation), `pathPrefix`, `pathEndOrSingleSlash`, etc. The vocabulary is akka-http's; if you've used that, you know stir.
 - **`JsonProtocol`.** circe's `Encoder` / `Decoder` are in scope under those names, plus kebs derivations for opaque types and enums. `entity(as[CreateAuctionRequest])` decodes the body; returning an `(Status, Foo)` pair encodes the response. See [json.md](json.md) for the codec-derivation story.
-- **kebs unmarshallers and matchers.** Path segments and query parameters can be typed: `JavaUUID.as[AuctionId]`, `Segment.as[VariantSpec]`, `parameter("status".as[AuctionStatus].?)`. The conversion is failed-as-rejection, so a malformed UUID returns 400 automatically.
+- **kebs unmarshallers and matchers.** Path segments and query parameters can be typed: `JavaUUID.as[AuctionId]`, `Segment.as[FlagKey]`, `parameter("status".as[AuctionStatus].?)`. What a bad value answers depends on where it is:
+  - A query parameter that doesn't parse, or that its type refuses: 400 `rejection:malformed-query-param`.
+  - A path segment that isn't a UUID: 404 `rejection:route-not-found`. The path doesn't match, so the routes after it are still tried.
+  - A path segment that the `validate` of its type refuses: 400 `rejection:static-validation-failed`. The routes after it are not tried, so put a fixed path such as `flags/export` before `flags/{key}`.
 - **`Status.*` exported.** `Ok`, `Created`, `NotFound`, `Forbidden`, etc. are accessible directly.
 - **An `error(...)` helper** for problem-detail-shaped error responses (see below).
 
@@ -144,7 +147,15 @@ In dev (`app.environment = "dev"` in config), the app serves the same artifacts 
 
 If the dev URLs return empty, run `sbt testFull` once to generate the artifacts; they live in `target/`, not in git. From then on every test run keeps them current — `test` and `testOnly` replace the entries of the suites that ran and keep the rest (see [dev-workflow.md](dev-workflow.md)).
 
-The contract is only as complete as the specs: an error code that a router can answer with but no spec case produces never reaches the OpenAPI spec or the generated clients, which switch exhaustively on the declared codes. `sbt Test/verifyErrorCodes` (part of `verifyAll` and CI, run after `testFull`) compares every `error(<status>, "<code>", …)` call in `src/main` with the `result:<code>` types in the generated spec and fails on any code the specs never exercise. When you add an `error(...)` branch, add a spec case that reaches it.
+The contract is only as complete as the specs: a route that no router spec calls, or an error code that no spec case gets, never reaches the OpenAPI spec or the generated clients, which switch exhaustively on the declared codes. `sbt Test/verifyContract` (part of `verifyAll` and CI, run after `testFull`) reads the routes and the `error(<status>, "<code>", …)` calls in `src/main` and compares them with the generated spec. It fails on:
+
+- a route or an error code that isn't in the spec. Add a router spec case that reaches it.
+- a route whose method or path it can't read. Write both as directives of the route, `(get & path("auctions" / JavaUUID.as[AuctionId]))`, or nest them. A path may be a `val` of the same file, but not a whole `path(...)`.
+- an error code that isn't a kebab-case string literal. A helper that answers with different codes takes the whole `error(...)` as a parameter, not its code.
+- an operation in the spec that no router declares. Write the route's path in the router with literals. If the route is gone, the generated spec is from an earlier run: run `testFull`.
+- routes with the same method and path, unless the spec has an operation for each. Mounted under different prefixes, each needs a router spec. Routes that differ only in their parameters make one operation: leave them out.
+
+Another file may mount a route under a prefix, like `v1` or `tenants/{id}`, so a route matches an operation that ends with its path; an operation goes to the longest path that matches. What the check should leave alone goes in `routesLeftOut` in `VerifyContract.scala`, under the method and path that the failure prints and with the reason: a page for operators that isn't part of the API, or a route that can't be written in a readable way. A code that no spec can get goes in `codesLeftOut`. An entry that is no longer needed fails the task too.
 
 ## Admin endpoints
 

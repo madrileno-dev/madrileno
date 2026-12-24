@@ -1,8 +1,9 @@
 package madrileno.auth.services
 
 import io.circe.{Encoder, parser}
-import madrileno.auth.domain.AuthContext
+import madrileno.auth.services.JwtService.given
 import madrileno.support.TestData
+import madrileno.user.domain.AuthContext
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 

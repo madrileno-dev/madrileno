@@ -86,6 +86,14 @@ For zero-downtime rollouts, follow the standard expand/contract dance:
 2. Deploy new code that uses the new shape.
 3. Cleanup migration in a later deploy (drop old column, etc.).
 
+The `CHECK` constraint of an enum column (see [database.md](database.md)) follows the same dance:
+
+- **Adding a case** is two deploys. The first adds it to the enum and the constraint; the second starts writing it. If clients can send the enum, the first rejects the new case in requests. In a single deploy, the version still running can't read the new rows, and neither can the previous image after a rollback.
+- **Removing a case** is two. The first stops writing it; the second takes it out of the enum, the rows and the constraint.
+- **Renaming a case** is an add, then a removal. In a single deploy, the version still running also writes the old name, which the new constraint rejects.
+
+On a large table, add the constraint as `NOT VALID` and run `VALIDATE CONSTRAINT` in a separate, later migration. Adding it in one step scans the whole table under a lock that blocks reads and writes.
+
 ## Rolling back
 
 Rollback is redeploying the previous image. Nothing more is needed, provided the two rules above were followed: migrations ran as their own step, and the migration that shipped with the new code was backwards-compatible. The old code then runs happily against the new schema, so rolling back is a routine deploy rather than a special procedure.

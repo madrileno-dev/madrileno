@@ -63,10 +63,10 @@ description: Add or change an HTTP endpoint in this backend, the route, its requ
 Done when:
 
 * `sbt --client "testOnly *<Name>RouterSpec"` passes
-* `sbt --client "testFull; Test/verifyErrorCodes"` passes: it fails on any
-  error code a router can answer with that no router spec exercises. It reads
-  the contract of all suites, so after only `testOnly` on a fresh checkout it
-  reports every other router's codes as missing
+* `sbt --client "testFull; Test/verifyContract"` passes: it fails on any route
+  or error code that no router spec exercises. It reads the contract of all
+  suites, so after only `testOnly` on a fresh checkout it reports every other
+  router's routes and codes as missing
 
 Detail: doc `http` (routing, the error helper, pagination), doc
 `error-handling`, doc `testing-guide` (router specs).

@@ -100,7 +100,7 @@ private[task] class ClientSchedulerRepository(using clock: Clock[IO]) {
     clock.realTimeInstant.flatMap { now =>
       val row = TaskRow.fromTask(task, now)
       session
-        .option(sql"""INSERT INTO ${table.n} VALUES (${table.c})
+        .option(sql"""INSERT INTO ${table.n} (${table.*}) VALUES (${table.c})
            ON CONFLICT (${table.taskName.n}, ${table.taskInstance.n}) DO UPDATE SET
            ${table.taskData.n} = ${table.taskData.n("EXCLUDED")},
            ${table.nextExecution.n} = ${table.nextExecution.n("EXCLUDED")},
@@ -133,7 +133,7 @@ private[task] class SchedulerRepository(
     clock.realTimeInstant.flatMap { now =>
       val row = TaskRow.fromTask(task, now)
       session
-        .option(sql"""INSERT INTO ${table.n} VALUES (${table.c})
+        .option(sql"""INSERT INTO ${table.n} (${table.*}) VALUES (${table.c})
            ON CONFLICT (${table.taskName.n}, ${table.taskInstance.n}) DO UPDATE SET
            ${table.priority.n} = ${table.priority.n("EXCLUDED")}
            WHERE ${table.n}.${table.picked.n} = false

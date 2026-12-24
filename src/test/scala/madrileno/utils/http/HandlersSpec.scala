@@ -16,13 +16,26 @@ import org.scalatest.matchers.should.Matchers
 import org.typelevel.ci.CIString
 import org.typelevel.otel4s.metrics.Meter
 import org.typelevel.otel4s.trace.Tracer
+import pl.iterators.kebs.opaque.Opaque
 import pl.iterators.stir.server.Route
 import pl.iterators.stir.testkit.{RouteTestTimeout, ScalatestRouteTest}
 import skunk.exception.PostgresErrorException
 
+import java.util.UUID
 import scala.concurrent.duration.DurationInt
 
+object HandlersSpec {
+  opaque type ItemId = UUID
+  object ItemId extends Opaque[ItemId, UUID]
+
+  opaque type ItemKey = String
+  object ItemKey extends Opaque[ItemKey, String] {
+    override def validate(value: String): Either[String, ItemKey] = if (value.length <= 3) Right(value) else Left("ItemKey is too long")
+  }
+}
+
 class HandlersSpec extends AnyFunSpec with Matchers with ScalatestRouteTest {
+  import HandlersSpec.*
 
   override implicit def runtime: IORuntime = IORuntime.global
 
@@ -62,6 +75,11 @@ class HandlersSpec extends AnyFunSpec with Matchers with ScalatestRouteTest {
             },
             path("only-get") { get { complete("ok") } },
             path("https-only") { scheme("https") { complete("ok") } },
+            path("by-id" / JavaUUID.as[ItemId]) { id => complete(id.toString) },
+            path("by-id" / "latest") { complete("latest") },
+            path("by-key" / Segment.as[ItemKey]) { key => complete(key.toString) },
+            path("by-key" / "latest") { complete("latest") },
+            path("filter") { parameters("id".as[ItemId].?, "key".as[ItemKey].?) { (_, _) => complete("ok") } },
             path("int-param") { parameter("n".as[Int]) { n => complete(n.toString) } },
             path("required-param") { parameter("mode" ! "fast") { _ => complete("fast") } },
             path("header") { headerValueByName("X-Probe") { value => complete(value) } },
@@ -164,6 +182,36 @@ class HandlersSpec extends AnyFunSpec with Matchers with ScalatestRouteTest {
         status shouldBe Status.BadRequest
         field("type") shouldBe Some("rejection:scheme")
         field("supportedSchemes") shouldBe Some("https")
+      }
+    }
+
+    it("maps a path segment that is not a UUID to route not found, after trying the other routes") {
+      Get("/by-id/nope") ~> probe.route ~> check {
+        status shouldBe Status.NotFound
+        field("type") shouldBe Some("rejection:route-not-found")
+      }
+      Get("/by-id/latest") ~> probe.route ~> check {
+        responseAs[String] shouldBe "\"latest\""
+      }
+    }
+
+    it("maps a path segment that its type refuses to a validation error, without trying the other routes") {
+      List("/by-key/long", "/by-key/latest").foreach { uri =>
+        Get(uri) ~> probe.route ~> check {
+          status shouldBe Status.BadRequest
+          field("type") shouldBe Some("rejection:static-validation-failed")
+          field("detail") shouldBe Some("ItemKey is too long")
+        }
+      }
+    }
+
+    it("names the query parameter that is not a UUID or that its type refuses") {
+      List("/filter?id=nope" -> "id", "/filter?key=long" -> "key").foreach { (uri, parameter) =>
+        Get(uri) ~> probe.route ~> check {
+          status shouldBe Status.BadRequest
+          field("type") shouldBe Some("rejection:malformed-query-param")
+          field("queryParamName") shouldBe Some(parameter)
+        }
       }
     }
 

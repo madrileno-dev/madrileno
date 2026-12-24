@@ -144,7 +144,7 @@ Stir's routing layer rejects things before your service even runs: missing query
 | `MethodRejection`                          | 405    | `rejection:method`                        |
 | `AuthorizationFailedRejection`             | 401    | `rejection:authorization-failed`          |
 | `AuthenticationFailedRejection`            | 401    | `rejection:authentication-failed`         |
-| Route not found                            | 404    | `rejection:route-not-found`               |
+| Route not found, also for a path segment that should be a UUID and isn't | 404 | `rejection:route-not-found` |
 
 Adding a new rejection means adding a clause; if you forget, stir falls back to a less informative default. Keep the list of clauses in sync with the rejection types in use.
 

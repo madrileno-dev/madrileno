@@ -9,8 +9,7 @@ import madrileno.auction.gateways.{VivinoGateway, VivinoGatewayLive}
 import madrileno.auction.repositories.{AuctionImageRepository, AuctionRepository, BidRepository}
 import madrileno.auction.routers.{AuctionImageRouter, AuctionRouter}
 import madrileno.auction.services.{AuctionAccountCleanupService, AuctionImageService, AuctionService}
-import madrileno.auth.domain.AuthContext
-import madrileno.user.domain.UserAccountDeleted
+import madrileno.user.domain.{AuthContext, UserAccountDeleted}
 import madrileno.user.repositories.UserRepository
 import madrileno.utils.cache.CacheRuntime
 import madrileno.utils.config.AppConfig

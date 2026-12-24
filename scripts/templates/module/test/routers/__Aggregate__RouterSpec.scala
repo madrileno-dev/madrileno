@@ -2,8 +2,8 @@ package __package__.__aggregate__.routers
 
 import __package__.__aggregate__.domain.{__Aggregate__, __Aggregate__Id, __Aggregate__Name}
 import __package__.__aggregate__.routers.dto.__Aggregate__Dto
-import __package__.auth.domain.AuthContext
 import __package__.support.{BaseRouteSpec, TestApplicationLoader, TestData}
+import __package__.user.domain.AuthContext
 import __package__.utils.http.Error
 import __package__.utils.json.JsonProtocol.*
 import org.http4s.Method.*
