@@ -57,13 +57,15 @@ class WallClockSpec extends AnyWordSpec with Matchers with EitherValues {
            |  def g = new Date()
            |  def h = Calendar.getInstance()
            |  def i = IO.realTimeInstant
+           |  def j = Date()
            |}""".stripMargin) shouldBe Right(
         List(
           (1, "imports", "Instant.now"),
           (4, "R.f", "Instant.now"),
           (5, "R.g", "new Date()"),
           (6, "R.h", "Calendar.getInstance"),
-          (7, "R.i", "IO.realTimeInstant")
+          (7, "R.i", "IO.realTimeInstant"),
+          (8, "R.j", "new Date()")
         )
       )
     }
@@ -74,7 +76,7 @@ class WallClockSpec extends AnyWordSpec with Matchers with EitherValues {
            |  def g = testClock.now
            |  def h = Instant.parse("2026-01-01T00:00:00Z")
            |  def i = Date.from(now)
-           |  def j = new Date(0L)
+           |  def j = List(new Date(0L), Date(0L))
            |  def k = IO.monotonic
            |}""".stripMargin) shouldBe Right(Nil)
     }
