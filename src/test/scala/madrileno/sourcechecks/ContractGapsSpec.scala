@@ -145,6 +145,11 @@ class ContractGapsSpec extends AnyWordSpec with Matchers with EitherValues with 
         .map(_.name) shouldBe List("GET /v1/items/{}")
     }
 
+    "be read however large its examples are" in {
+      val example = s"components:\n  examples:\n    dump:\n      value: ${"x" * 4000000}\n"
+      GeneratedContract.parse(openApi.replace("components:\n", example)).operations should have size 3
+    }
+
     "have no gap when it holds every route and code" in {
       gaps(covered) shouldBe Nil
     }
@@ -176,14 +181,17 @@ class ContractGapsSpec extends AnyWordSpec with Matchers with EitherValues with 
         startWith("DELETE /v1/items/{}: in the contract, but no router declares it")
     }
 
-    "hold a route that is mounted without a version" in {
-      ContractGaps.in(
-        RouterSources.routes(parsed("""(post & path("webhooks" / "stripe")) { complete(ok) }""")),
+    "hold a route that is mounted without a version, and take it for no other route" in {
+      def webhookGaps(router: String) = ContractGaps.in(
+        RouterSources.routes(parsed(router)),
         Nil,
-        GeneratedContract(List(Operation("POST", List("webhooks", "stripe"))), Set.empty),
+        GeneratedContract(List(Operation("GET", List("webhooks", "status"))), Set.empty),
         Map.empty,
         Map.empty
-      ) shouldBe Nil
+      )
+      webhookGaps("""(get & path("webhooks" / "status")) { complete(ok) }""") shouldBe Nil
+      webhookGaps("""(get & path("webhooks" / "status")) { complete(ok) } ~ (get & path("status")) { complete(ok) }""") shouldBe
+        List("ItemRouter.scala:2 GET /status: no router spec puts this route in the contract")
     }
 
     "leave out what is listed, and only while it is missing" in {
