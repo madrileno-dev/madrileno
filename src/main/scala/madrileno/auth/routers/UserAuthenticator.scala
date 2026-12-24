@@ -1,8 +1,9 @@
 package madrileno.auth.routers
 
 import cats.effect.IO
-import madrileno.auth.domain.AuthContext
+import madrileno.auth.services.JwtService.given
 import madrileno.auth.services.{DecodingResult, JwtService}
+import madrileno.user.domain.AuthContext
 import madrileno.utils.observability.{Fingerprinter, LoggingSupport, TelemetryContext}
 import org.http4s
 import org.http4s.*

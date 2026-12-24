@@ -7,7 +7,7 @@ import org.scalatest.{Assertion, EitherValues}
 class ModuleBoundariesSpec extends AnyWordSpec with Matchers with EitherValues {
 
   private val platformContracts: Map[String, String] = Map(
-    "auth.domain.AuthContext" -> "the route providers hand it to every authenticated route, and each project adds its own fields to it"
+    "user.domain.AuthContext" -> "the route providers hand it to every authenticated route, and each project adds its own fields to it"
   )
 
   private val exemptions: List[Exemption] = List()

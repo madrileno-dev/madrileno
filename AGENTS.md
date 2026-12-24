@@ -64,6 +64,8 @@ Use these skills instead of rebuilding the steps from existing modules:
   where possible; track who owns each resource and release in order
 * modules import nothing from `main`; `utils` imports nothing from modules
   except `AuthContext` (`ModuleBoundariesSpec` fails otherwise)
+* `domain` holds values and decisions: no effects, JSON codecs, HTTP or
+  database types, services (`DomainPuritySpec` fails otherwise)
 * in hand-written `sql"..."`, name tables and columns through their `Table`
   object (`HandWrittenSqlSpec` fails otherwise; exceptions go in its
   `exemptions`, with the reason)

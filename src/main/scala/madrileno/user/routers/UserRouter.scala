@@ -1,6 +1,6 @@
 package madrileno.user.routers
 
-import madrileno.auth.domain.AuthContext
+import madrileno.user.domain.AuthContext
 import madrileno.user.routers.dto.UserDto
 import madrileno.user.services.UserService
 import madrileno.utils.http.BaseRouter

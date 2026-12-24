@@ -2,7 +2,7 @@ package madrileno.utils.featureflag
 
 import cats.effect.{IO, Resource}
 import com.softwaremill.macwire.*
-import madrileno.auth.domain.AuthContext
+import madrileno.user.domain.AuthContext
 import madrileno.utils.cache.CacheRuntime
 import madrileno.utils.db.transactor.Transactor
 import madrileno.utils.events.bus.{EventBus, EventBusRuntime}

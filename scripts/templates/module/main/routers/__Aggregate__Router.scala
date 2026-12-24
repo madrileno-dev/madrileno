@@ -1,9 +1,9 @@
 package __package__.__aggregate__.routers
 
-import __package__.auth.domain.AuthContext
 import __package__.__aggregate__.domain.__Aggregate__Id
 import __package__.__aggregate__.routers.dto.__Aggregate__Dto
 import __package__.__aggregate__.services.__Aggregate__Service
+import __package__.user.domain.AuthContext
 import __package__.utils.http.BaseRouter
 import __package__.utils.observability.TelemetryContext
 import pl.iterators.stir.marshalling.ToResponseMarshallable

@@ -4,7 +4,7 @@ import cats.effect.IO
 import madrileno.auction.domain.*
 import madrileno.auction.routers.dto.*
 import madrileno.auction.services.*
-import madrileno.auth.domain.AuthContext
+import madrileno.user.domain.AuthContext
 import madrileno.utils.http.BaseRouter
 import madrileno.utils.observability.TelemetryContext
 import madrileno.utils.storage.ObjectStore

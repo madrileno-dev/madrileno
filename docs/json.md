@@ -94,7 +94,7 @@ object GenerateVariantPayload {
 
 ## Where the codecs live
 
-- **Domain types' codecs live with their consumer.** `AuctionImage`'s domain type doesn't carry a circe codec — it's encoded as `AuctionImageDto` at the route layer, where the codec is derived. Don't put `derives Encoder.AsObject, Decoder` on a domain case class unless the domain type itself is what crosses the wire.
+- **Domain types' codecs live with their consumer.** `AuctionImage`'s domain type doesn't carry a circe codec — it's encoded as `AuctionImageDto` at the route layer, where the codec is derived. Don't put `derives Encoder.AsObject, Decoder` on a domain case class, even when the domain type itself is what crosses the wire: `AuthContext` is the JWT payload, and its codec lives on `JwtService`. `DomainPuritySpec` fails otherwise.
 - **Scheduler payload codecs live on the payload type.** A `OneTimeTask[T]` requires an `Encoder[T]` / `Decoder[T]` for the `TaskDescriptor[T]` constructor. Define them on the payload's companion if the type is service-internal, or import them from a shared module if shared.
 - **The big circe `import io.circe.{Codec, Decoder, Encoder}` line** is fine inside a service file that needs explicit codec construction. Don't sprinkle FQNs (`io.circe.Codec.AsObject`) inline.
 

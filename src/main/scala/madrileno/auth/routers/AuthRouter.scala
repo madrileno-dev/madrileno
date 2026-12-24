@@ -1,9 +1,10 @@
 package madrileno.auth.routers
 
 import com.comcast.ip4s.*
-import madrileno.auth.domain.{AuthContext, ExternalAuthToken, Provider, RefreshTokenFamilyId, UserAgent}
+import madrileno.auth.domain.{ExternalAuthToken, Provider, RefreshTokenFamilyId, UserAgent}
 import madrileno.auth.routers.dto.*
 import madrileno.auth.services.{AuthenticationResult as AuthOutcome, *}
+import madrileno.user.domain.AuthContext
 import madrileno.utils.http.{BaseRouter, RateLimitDirectives, RateLimiterRuntime}
 import madrileno.utils.observability.TelemetryContext
 import org.http4s.Header

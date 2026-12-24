@@ -4,9 +4,8 @@ import cats.effect.IO
 import madrileno.auction.domain.*
 import madrileno.auction.repositories.{AuctionRepository, BidRepository}
 import madrileno.auction.routers.dto.*
-import madrileno.auth.domain.AuthContext
 import madrileno.support.{BaseRouteSpec, TestApplicationLoader, TestData}
-import madrileno.user.domain.{User, UserId}
+import madrileno.user.domain.{AuthContext, User, UserId}
 import madrileno.utils.db.transactor.DB
 import madrileno.utils.http.Error
 import madrileno.utils.json.JsonProtocol.*

@@ -5,10 +5,12 @@ import cats.effect.unsafe.IORuntime
 import cats.effect.{Clock, IO}
 import io.opentelemetry.api.OpenTelemetry
 import madrileno.auction.gateways.VivinoGateway
-import madrileno.auth.domain.{AuthContext, Provider, VerifiedExternalToken}
+import madrileno.auth.domain.{Provider, VerifiedExternalToken}
+import madrileno.auth.services.JwtService.given
 import madrileno.auth.services.{AuthVerifiers, DevAuthVerifier, JwtService}
 import madrileno.healthcheck.services.ReadinessConfig
 import madrileno.main.ApplicationLoader
+import madrileno.user.domain.AuthContext
 import madrileno.utils.db.transactor.{PgConfig, PgTransactor}
 import madrileno.utils.events.bus.EventBusRuntime
 import madrileno.utils.events.outbox.OutboxConfig

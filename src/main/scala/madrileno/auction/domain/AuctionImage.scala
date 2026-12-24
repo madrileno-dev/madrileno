@@ -2,7 +2,6 @@ package madrileno.auction.domain
 
 import madrileno.utils.imaging.{Height, ImageFormat, Width}
 import madrileno.utils.storage.StorageKey
-import org.http4s.headers.`Content-Type`
 import pl.iterators.kebs.opaque.Opaque
 
 import java.time.Instant
@@ -15,6 +14,12 @@ opaque type SizeBytes = Long
 object SizeBytes extends Opaque[SizeBytes, Long] {
   override def validate(value: Long): Either[String, SizeBytes] =
     if (value >= 0) Right(value) else Left("Size must be non-negative")
+}
+
+opaque type ContentType = String
+object ContentType extends Opaque[ContentType, String] {
+  override def validate(value: String): Either[String, ContentType] =
+    if (value.contains('/')) Right(value) else Left("Content type must be a type and a subtype")
 }
 
 opaque type ImagePosition = Int
@@ -43,7 +48,7 @@ final case class AuctionImage(
   auctionId: AuctionId,
   storageKey: StorageKey,
   fileName: String,
-  contentType: `Content-Type`,
+  contentType: ContentType,
   sizeBytes: SizeBytes,
   position: ImagePosition,
   uploadedAt: Instant,
@@ -59,7 +64,7 @@ object AuctionImage {
     auctionId: AuctionId,
     storageKey: StorageKey,
     fileName: String,
-    contentType: `Content-Type`,
+    contentType: ContentType,
     sizeBytes: SizeBytes,
     position: ImagePosition,
     uploadedAt: Instant
