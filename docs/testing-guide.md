@@ -248,6 +248,7 @@ Specs in `madrileno.sourcechecks` read the project's own Scala files instead of 
 
 | Spec | Fails on |
 |---|---|
+| `WallClockSpec` | `Instant.now()`, `System.currentTimeMillis` or another read of the system clock under `src/main/scala`; read a `Clock[IO]` instead, so tests can set the time |
 | `HandWrittenSqlSpec` | a table or column written as text in a `sql"…"` string under `src/main/scala` (see [database.md](database.md#hand-written-sql)) |
 | `QualifiedNamesSpec` | a name written out from its top-level package, like `java.time.Instant.now()`, in main or test sources |
 | `AgentInstructionsSpec` | a skill whose name isn't its folder or lacks the `backend-` prefix, a doc a skill names that doesn't exist, `AGENTS.md` and `.agents/skills/` listing different skills, a missing `.claude/skills` link (see [ai-assisted-dev.md](ai-assisted-dev.md#skills)) |
