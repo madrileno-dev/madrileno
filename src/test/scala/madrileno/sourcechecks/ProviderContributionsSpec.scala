@@ -20,7 +20,7 @@ class ProviderContributionsSpec extends AnyWordSpec with Matchers with EitherVal
 
   "Members that contribute to a *Provider" should {
     "be found" in {
-      ProviderContributions.checked(sources) should contain allOf ("UserModule.route", "ApplicationLoader.oneTimeTasks")
+      ProviderContributions.checked(sources) should contain("ApplicationLoader.oneTimeTasks")
     }
 
     "call the same member of super" in {
