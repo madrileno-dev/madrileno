@@ -45,5 +45,7 @@ object Checkout {
       .reverse
 
   private def git(in: os.Path, args: String*): Option[List[String]] =
-    Try(os.proc("git", args).call(cwd = in, check = false, stderr = os.Pipe)).toOption.filter(_.exitCode == 0).map(_.out.lines().toList)
+    Try(os.proc("git", args).call(cwd = in, check = false, stderr = os.Pipe, destroyOnExit = false)).toOption
+      .filter(_.exitCode == 0)
+      .map(_.out.lines().toList)
 }

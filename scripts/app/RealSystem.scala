@@ -1,13 +1,15 @@
 package app
 
+import checkout.PortOwner
+
 import java.lang.ProcessBuilder.Redirect
 import scala.concurrent.duration.*
 import scala.jdk.OptionConverters.*
 
 final class RealSystem(
-  root: os.Path,
+  val root: os.Path,
   env: Map[String, String],
-  port: Int,
+  val port: Int,
   timeout: FiniteDuration,
   grace: FiniteDuration)
     extends Launcher.System {
@@ -19,6 +21,8 @@ final class RealSystem(
   val url: String = s"http://localhost:$port/v1/health-check"
 
   private def healthy(): Boolean = HttpProbe.ok(url)
+
+  def portOwner(): PortOwner = PortOwner.of(port)
 
   def currentState(): AppState = AppState.assess(PidFile.read(pidFile), Processes.alive, healthy())
 

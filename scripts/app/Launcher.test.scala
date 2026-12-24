@@ -1,5 +1,7 @@
 package app
 
+import checkout.PortOwner
+
 import scala.collection.mutable.ListBuffer
 import scala.concurrent.duration.*
 
@@ -10,8 +12,12 @@ class LauncherSuite extends munit.FunSuite {
     spawnResult: Either[String, Long] = Right(100L),
     health: Health.Outcome = Health.Ready,
     stopResult: Processes.StopOutcome = Processes.Stopped,
-    migrateResult: Either[String, Int] = Right(0))
+    migrateResult: Either[String, Int] = Right(0),
+    owner: PortOwner = PortOwner.Nobody)
       extends Launcher.System {
+    val root                                    = os.root / "work" / "shop"
+    val port                                    = 9000
+    def portOwner(): PortOwner                  = owner
     val actions                                 = ListBuffer.empty[String]
     def currentState(): AppState                = state
     def compile(): Either[String, Unit]         = { actions += "compile"; compileResult }
@@ -32,12 +38,44 @@ class LauncherSuite extends munit.FunSuite {
     assertEquals(sys.actions.toList, Nil)
   }
 
-  test("start when something else owns the port refuses and names the situation") {
-    val sys = Fake(AppState.Foreign)
+  private val own       = PortOwner.Directory(os.root / "work" / "shop")
+  private val elsewhere = PortOwner.Directory(os.root / "work" / "other")
+
+  test("start on an app of this checkout that it did not start says to use it") {
+    val sys = Fake(AppState.Foreign, owner = own)
     val r   = Launcher.start(sys, compileFirst = true)
     assertEquals(r.exitCode, 1)
-    assert(r.message.contains("not started by this launcher"), r.message)
+    assert(r.message.contains("not started by this launcher") && r.message.contains("use it, or stop it yourself"), r.message)
     assertEquals(sys.actions.toList, Nil)
+  }
+
+  test("start on another checkout's app names it, points to setup and does not recommend the app") {
+    val r = Launcher.start(Fake(AppState.Foreign, owner = elsewhere), compileFirst = true)
+    assertEquals(r.exitCode, 1)
+    assert(r.message.contains("/work/other") && r.message.contains("./scripts/feature.scala setup"), r.message)
+    assert(!r.message.contains("use it"), r.message)
+  }
+
+  test("start on an app nobody can place does not recommend it") {
+    val r = Launcher.start(Fake(AppState.Foreign, owner = PortOwner.Unknown), compileFirst = true)
+    assertEquals(r.exitCode, 1)
+    assert(r.message.contains("not clear which checkout") && !r.message.contains("use it"), r.message)
+  }
+
+  test("an app in a worktree inside this checkout is another checkout's") {
+    val nested = os.root / "work" / "shop" / ".claude" / "worktrees" / "x"
+    val r      = Launcher.start(Fake(AppState.Foreign, owner = PortOwner.Directory(nested)), compileFirst = true)
+    assert(r.message.contains(nested.toString) && !r.message.contains("use it"), r.message)
+  }
+
+  test("a port taken by something that is not healthy stops the start before the compile") {
+    List(AppState.Stopped, AppState.Stale(3L)).foreach { state =>
+      val sys = Fake(state, owner = elsewhere)
+      val r   = Launcher.start(sys, compileFirst = true)
+      assertEquals(r.exitCode, 1)
+      assert(r.message.contains("/work/other"), r.message)
+      assert(!sys.actions.contains("compile"), sys.actions)
+    }
   }
 
   test("start compiles, migrates, spawns, waits, and reports the url and pid") {
@@ -141,10 +179,10 @@ class LauncherSuite extends munit.FunSuite {
   }
 
   test("stop leaves a foreign app alone and says so") {
-    val sys = Fake(AppState.Foreign)
+    val sys = Fake(AppState.Foreign, owner = elsewhere)
     val r   = Launcher.stop(sys)
     assertEquals(r.exitCode, 1)
-    assert(r.message.contains("not started by this launcher"), r.message)
+    assert(r.message.contains("/work/other"), r.message)
     assertEquals(sys.actions.toList, Nil)
   }
 
