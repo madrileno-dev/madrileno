@@ -17,7 +17,8 @@ description: Change the database schema of this backend, a new table or column, 
      the unvalidated constructor)
    * a column stored with `text.asEnum[X]` lists the cases of `X` in a `CHECK`;
      adding, renaming or removing a case changes the constraint, and a rename
-     or removal also updates the rows
+     or removal also updates the rows, over more than one deploy (doc
+     `deployment`, "Migrations are a separate step")
    * a new `NOT NULL` column on an existing table needs a default or a
      backfill in the same migration
 2. Change the domain, the `Row`, the `RowTable` columns and the DTOs together
