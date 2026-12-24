@@ -171,35 +171,41 @@ Output on a healthy box:
     mailpit        NOT RUNNING (full profile, optional)
     silo           NOT RUNNING (full profile, optional)
     openobserve    NOT RUNNING (full profile, optional)
+✓ own port and database (port 9000, madrileno)
+- compose settings match the main checkout (skipped: not a linked worktree)
 ✓ postgres reachable (localhost:55432)
+✓ database owner (madrileno has no owner on record)
 - mailpit reachable (skipped: mailpit not started; part of the full profile: docker compose --profile full up -d)
 - silo reachable (skipped: silo not started; part of the full profile: docker compose --profile full up -d)
 - openobserve reachable (skipped: openobserve not started; part of the full profile: docker compose --profile full up -d)
 ✓ app responding (http://localhost:9000/v1/health-check → 200)
 - workspace root up to date (skipped: the parent directory is not a generated workspace)
 
-All 5 checks passed (4 skipped). Happy hacking.
+All 7 checks passed (5 skipped). Happy hacking.
 ```
 
-With `docker compose --profile full up -d` the three skipped lines become real HTTP checks.
+With `docker compose --profile full up -d` the skipped lines of the three services become real HTTP checks.
 
-On failure, each failed check prints a one-line `Hint:` pointing at the command that fixes it (`cp .env.sample .env`, `docker compose up -d`, `./scripts/app.scala start`, etc.). Failures don't cascade — every independent check runs so you see the full picture in one shot, not iteratively.
+On failure, each failed check prints a one-line `Hint:` pointing at the command that fixes it (`cp .env.sample .env`, `docker compose up -d`, `./scripts/app.scala start`, etc.). Failures don't cascade — every independent check runs so you see the full picture in one shot, not iteratively. In a git worktree without a `.env` only the first three checks run, since the others would look at the main checkout's port and database.
 
 The checks:
 
 | # | Step | Notes |
 | - | ---- | ----- |
-| 1 | `.env` present | Hints `cp .env.sample .env`. |
+| 1 | `.env` present | Hints `cp .env.sample .env`, or `./scripts/feature.scala setup` in a git worktree. |
 | 2 | `docker` CLI available | Skips compose-services check on failure. |
 | 3 | docker-compose services running | Fails only when postgres is down. Lists mailpit / silo / openobserve too, marked optional: they belong to the `full` profile. |
-| 4 | Postgres TCP socket open on `PG_PORT` | Reads `.env` for the port (falls back to `.env.sample` if `.env` is missing). |
-| 5–7 | Mailpit / Silo / OpenObserve HTTP health endpoints | `GET /api/v1/info`, `/minio/health/live`, `/healthz` respectively. Skipped, not failed, when the service isn't started: the Postgres-only stack is complete. |
-| 8 | App responding | `GET http://localhost:$PORT/v1/health-check`. Hints `./scripts/app.scala start` on failure, or `~reStart` in an sbt shell to rebuild on save. |
-| 9 | Workspace root up to date | Runs `workspace.scala check` on the parent directory when it holds a generated `AGENTS.md`; skipped otherwise. Hints `./scripts/workspace.scala generate`. See [workspace.md](workspace.md). |
+| 4 | Own port and database | Fails when another worktree's `.env` has the same `PORT` or database, and says in which checkout to run `./scripts/feature.scala setup`. |
+| 5 | Compose settings match the main checkout | In a git worktree only. Names the settings that differ, not their values: every checkout runs the same compose stack, so a different value recreates its containers. |
+| 6 | Postgres TCP socket open on `PG_PORT` | Reads `.env` for the port (falls back to `.env.sample` if `.env` is missing). |
+| 7 | Database owner | Connects and reads [who owns the database](#who-owns-a-database). Fails when it is another checkout, or when Postgres refuses the user. Skipped when Postgres is down or `PG_HOST` is another machine. |
+| 8–10 | Mailpit / Silo / OpenObserve HTTP health endpoints | `GET /api/v1/info`, `/minio/health/live`, `/healthz` respectively. Skipped, not failed, when the service isn't started: the Postgres-only stack is complete. |
+| 11 | App responding | `GET http://localhost:$PORT/v1/health-check`. Fails when the port belongs to an app in another directory, and names it. Hints `./scripts/app.scala start` on failure, or `~reStart` in an sbt shell to rebuild on save. |
+| 12 | Workspace root up to date | Runs `workspace.scala check` on the parent directory when it holds a generated `AGENTS.md`; skipped otherwise. Hints `./scripts/workspace.scala generate`. See [workspace.md](workspace.md). |
 
 ### What it doesn't do
 
-- Doesn't open a real JDBC connection — just a TCP socket. "Port answers" is enough to distinguish "compose down" from "compose up but something else wrong"; a real connect would need the JDBC driver as a script dep and adds little signal.
+- Doesn't look inside the database: whether migrations are pending is something `./scripts/app.scala migrate` and the app's log tell you.
 - Doesn't auto-fix. "Doctor" is a smoke test, not a setup script. Copy-paste the hint; running the actual command is your call.
 - Doesn't check OS-level prereqs (sbt installed, JDK version, etc.). Those would have failed earlier (you couldn't have run this script). If you want a full bootstrap check, that's a different scope.
 - Doesn't follow `S3_ENDPOINT` / `OTEL_EXPORTER_OTLP_*_ENDPOINT` from `.env`. The Silo / OpenObserve port checks use the host ports from `docker-compose.yml` (59000 / 55080). Doctor's scope is "is the local dev stack up", not "is whatever the app is configured to talk to up". If you've pointed the app at remote Silo / OpenObserve, the local doctor checks are still meaningful for the dev stack itself; if you've also customised the compose port mappings, doctor needs a matching tweak.
@@ -468,11 +474,11 @@ All workflows verify template content (our docs, our scripts). A forked project 
 - `init-project.scala` — standalone, no companion files
 - `scaffold-module.scala` + `templates/module/` — generator + templates
 - `dev-console.scala` — wrapper. The REPL predef is embedded as a string inside the wrapper (top of the file), written to a temp file at launch and passed to scala-cli's REPL. One file, at the cost of no syntax highlighting on the predef section in most editors.
-- `doctor.scala` — standalone apart from `workspace/`, which it includes for the workspace check
+- `doctor.scala` — includes `checkout/` for the port and database checks and `workspace/` for the workspace check
 - `mcp-server.scala` — standalone, no companion files
 - `architecture.scala` + `architecture/` — entry point (CLI) + the extractor, diff and renderers it includes; `architecture/*.test.scala` are its unit tests (`scala-cli test scripts/architecture.scala`)
 - `app.scala` + `app/` — launcher. The decisions (what the pid file and the health check add up to, when to give up, what each command does in each state) are plain functions with munit tests: `scala-cli test scripts/app.scala`
 - `feature.scala` + `feature/` — entry point + the names, the ports, the changes to `.env` and what may be pruned; munit tests: `scala-cli test scripts/feature.scala`
-- `checkout/` — what a checkout knows about itself and the others of the same project: its git worktrees, the settings in each `.env`, what two of them share, who owns a port and who owns a database. `app.scala` and `feature.scala` include it, and its tests run with theirs. The ones against a real Postgres run only when `CHECKOUT_TEST_PG_PORT` names the port of a server with user and password `postgres`; they create and drop databases there, so give them a throwaway one
+- `checkout/` — what a checkout knows about itself and the others of the same project: its git worktrees, the settings in each `.env`, what two of them share, who owns a port and who owns a database. `app.scala`, `feature.scala` and `doctor.scala` include it, and its tests run with the first two. The ones against a real Postgres run only when `CHECKOUT_TEST_PG_PORT` names the port of a server with user and password `postgres`; they create and drop databases there, so give them a throwaway one
 - `workspace.scala` + `workspace/` — entry point + reading the members, the `AGENTS.md` block, the MCP config merge and the plan of what to change at the root; munit tests: `scala-cli test scripts/workspace.scala`. `doctor.scala` includes `workspace/` for its check
 - `check-links.scala` — standalone; template-only, deleted on init

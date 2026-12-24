@@ -39,7 +39,7 @@ object Migrations extends LoggingSupport {
       case Right(pending) =>
         val versions = pending.map(m => s"${m.getVersion} - ${m.getDescription}").mkString(", ")
         loggerWithoutTracing.warn(
-          s"""⚠ ${pending.size} pending DB migration(s): $versions. Run `sbt "runMain madrileno.main.MigrateMain"` """ +
+          s"⚠ ${pending.size} pending DB migration(s): $versions. Run `./scripts/app.scala migrate` " +
             "(or `bin/migrate-main` in the image) — DB requests will fail until then."
         )
       case Left(t) => loggerWithoutTracing.warn(t)("couldn't check for pending DB migrations")
