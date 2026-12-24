@@ -149,7 +149,7 @@ The contract is only as complete as the specs: a route that no router spec calls
 - a route or an error code that isn't in the spec. Add a router spec case that reaches it.
 - a route whose method or path it can't read. Write both as directives of the route, `(get & path("auctions" / JavaUUID.as[AuctionId]))`, or nest them; a path kept in a `val` can't be compared.
 - an error code that isn't a kebab-case string literal. A helper that answers with different codes takes the whole `error(...)` as a parameter, not its code.
-- an operation in the spec that no router declares. Test runs keep the entries of specs that are gone, so after deleting a route run `sbt baklavaClean testFull`.
+- an operation in the spec that no router declares. Write the route's path in the router with literals. If the route is gone, the generated spec is from an earlier run: run `testFull`.
 
 Routes are compared without their first segment (`v1` or `admin`), which `ApplicationLoader` adds. A route that isn't part of the API, such as a page for operators, goes in `routesLeftOut` in `VerifyContract.scala` with the reason, and a code that no spec can get goes in `codesLeftOut`. An entry that is no longer needed fails the task too.
 

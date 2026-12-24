@@ -23,8 +23,8 @@ private[sourcechecks] object ContractGaps {
       s"${route.source}:${route.line} ${route.name}: no router spec puts this route in the contract"
     }
     val undeclared = contract.operations.filterNot(operation => inRouters.contains(mounted(operation))).map { operation =>
-      s"${operation.name}: in the contract, but no router declares it. If its route is gone, run baklavaClean and testFull; " +
-        "if not, write its path in the router with literals"
+      s"${operation.name}: in the contract, but no router declares it. Write its path in the router with literals; " +
+        "if the route is gone, run testFull to generate the contract again"
     }
 
     val computedCodes = errors.filter(_.code.isEmpty).map { call =>
