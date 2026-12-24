@@ -4,6 +4,7 @@
 //> using jvm 21
 //> using toolkit default
 //> using dep com.lihaoyi::mainargs:0.7.8
+//> using dep org.postgresql:postgresql:42.7.15
 //> using file app
 //> using file checkout
 //> using mainClass AppMain
@@ -46,19 +47,15 @@ object AppMain {
     )
 
   @main(doc = "Apply pending database migrations: runs MigrateMain on the cached classpath with the app's .env.")
-  def migrate(@arg(name = "no-compile", doc = "skip `sbt --client compile`") noCompile: Flag): Unit = {
-    val sys      = system(requireEnv = true)
-    val compiled = if (noCompile.value) Right(()) else sys.compile()
-    compiled match {
-      case Left(output) => finish(Launcher.Result(1, s"compile failed:\n$output"))
-      case Right(())    =>
-        sys.migrate() match {
-          case Left(reason) => finish(Launcher.Result(1, s"migrations could not be run: $reason"))
-          case Right(0)     => finish(Launcher.Result(0, "database schema is up to date"))
-          case Right(code)  => finish(Launcher.Result(1, s"migrations failed (exit $code)"))
-        }
-    }
-  }
+  def migrate(
+    @arg(doc = "drop everything in this checkout's own dev database first, for a migration that was edited or renamed") reset: Flag,
+    @arg(name = "no-compile", doc = "skip `sbt --client compile`") noCompile: Flag
+  ): Unit =
+    finish(Launcher.migrate(system(requireEnv = true), compileFirst = !noCompile.value, reset = reset.value))
+
+  @main(doc = "Record that the database in .env belongs to this checkout, which `migrate --reset` requires.")
+  def claim(@arg(name = "take-over", doc = "also when another checkout owns it") takeOver: Flag): Unit =
+    finish(system(requireEnv = true).claim(takeOver.value).fold(Launcher.Result(1, _), Launcher.Result(0, _)))
 
   @main(doc = "Report whether the app is running. Exit 0 when it answers the health check.")
   def status(): Unit = finish(Launcher.status(system(requireEnv = false)))
@@ -86,8 +83,7 @@ object AppMain {
       case Verdict.Warn(message)   => System.err.println(s"warning: $message")
       case Verdict.Fine            => ()
     }
-    val port = (sys.env ++ env).get("PORT").flatMap(_.toIntOption).getOrElse(9000)
-    new RealSystem(here.root, env, port, timeout.seconds, grace.seconds)
+    new RealSystem(here.root, env, Settings.of(here.root, sys.env), timeout.seconds, grace.seconds)
   }
 
   private def finish(result: Launcher.Result): Unit = {

@@ -14,6 +14,12 @@ class SettingsSuite extends munit.FunSuite {
     assertEquals((settings.port, settings.pgDatabase, settings.pgPort, settings.pgUser), (20410, Some("shop_inv"), 55432, "app"))
   }
 
+  test("without a .env the environment wins over the sample") {
+    val dir = os.temp.dir()
+    os.write(dir / ".env.sample", "PORT=9000\nPG_DATABASE=shop\n")
+    assertEquals(Settings.of(dir, inherited = Map("PORT" -> "9100")).port, 9100)
+  }
+
   test("without a .env the sample stands in for it") {
     val dir = os.temp.dir()
     os.write(dir / ".env.sample", "PORT=9001\nPG_DATABASE=shop\n")

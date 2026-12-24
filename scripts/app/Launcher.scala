@@ -8,7 +8,11 @@ object Launcher {
   trait System {
     def root: os.Path
     def port: Int
+    def environment: String
     def portOwner(): PortOwner
+    def prepareDatabase(): Either[String, List[String]]
+    def resettable(): Either[String, Boolean]
+    def clean(): Either[String, Int]
     def currentState(): AppState
     def compile(): Either[String, Unit]
     def spawn(): Either[String, Long]
@@ -59,21 +63,61 @@ object Launcher {
     migrateFirst: Boolean
   ): Result =
     if (sys.portOwner() != PortOwner.Nobody) notStartedHere(sys)
-    else {
-      val compiled = if (compileFirst) sys.compile() else Right(())
-      compiled match {
-        case Left(output) => Result(1, s"compile failed:\n$output")
-        case Right(())    =>
-          val migrated = if (migrateFirst) migrate(sys) else None
-          migrated.getOrElse(spawnAndAwait(sys))
+    else
+      onPreparedDatabase(sys) {
+        compiled(sys, compileFirst)
+          .orElse(if (migrateFirst) migrated(sys, s". Last log lines:\n${sys.logTail()}") else None)
+          .getOrElse(spawnAndAwait(sys))
       }
+
+  def migrate(
+    sys: System,
+    compileFirst: Boolean,
+    reset: Boolean
+  ): Result = {
+    def run(clean: Boolean): Result =
+      onPreparedDatabase(sys) {
+        compiled(sys, compileFirst)
+          .orElse(if (clean) cleaned(sys) else None)
+          .orElse(migrated(sys, ""))
+          .getOrElse(Result(0, if (clean) "database reset, its schema is up to date" else "database schema is up to date"))
+      }
+    if (!reset) run(clean = false)
+    else notResettable(sys).getOrElse(sys.resettable().fold(Result(1, _), owned => run(clean = owned)))
+  }
+
+  private def notResettable(sys: System): Option[Result] =
+    sys.currentState() match {
+      case AppState.Running(_) | AppState.Starting(_) => Some(Result(1, "the app is running: `./scripts/app.scala stop` first, then reset"))
+      case _ if sys.portOwner() != PortOwner.Nobody   => Some(notStartedHere(sys))
+      case _ if sys.environment != "dev"              => Some(Result(1, s"APP_ENVIRONMENT is ${sys.environment}: only a dev database can be reset"))
+      case AppState.Foreign | AppState.Stale(_) | AppState.Stopped => None
     }
 
-  private def migrate(sys: System): Option[Result] =
-    sys.migrate() match {
-      case Left(reason) => Some(Result(1, s"migrations could not be run: $reason"))
+  private def onPreparedDatabase(sys: System)(next: => Result): Result =
+    sys.prepareDatabase() match {
+      case Left(reason) => Result(1, reason)
+      case Right(notes) =>
+        val result = next
+        result.copy(message = (notes :+ result.message).mkString("\n"))
+    }
+
+  private def compiled(sys: System, compileFirst: Boolean): Option[Result] =
+    if (compileFirst) sys.compile().left.toOption.map(output => Result(1, s"compile failed:\n$output")) else None
+
+  private def cleaned(sys: System): Option[Result] = failure(sys.clean(), "the reset", "")
+
+  private def migrated(sys: System, detail: => String): Option[Result] = failure(sys.migrate(), "migrations", detail)
+
+  private def failure(
+    outcome: Either[String, Int],
+    what: String,
+    detail: => String
+  ): Option[Result] =
+    outcome match {
+      case Left(reason) => Some(Result(1, s"$what could not be run: $reason"))
       case Right(0)     => None
-      case Right(code)  => Some(Result(1, s"migrations failed (exit $code). Last log lines:\n${sys.logTail()}"))
+      case Right(code)  => Some(Result(1, s"$what failed (exit $code)$detail"))
     }
 
   private def spawnAndAwait(sys: System): Result =

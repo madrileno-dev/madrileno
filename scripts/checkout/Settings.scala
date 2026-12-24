@@ -28,7 +28,7 @@ object Settings {
 
   def of(dir: os.Path, inherited: Map[String, String] = Map.empty): Settings = {
     val sample = read(dir / ".env.sample").getOrElse(Map.empty)
-    from(inherited ++ read(dir / ".env").getOrElse(sample), sample)
+    from(read(dir / ".env").fold(sample ++ inherited)(inherited ++ _), sample)
   }
 
   private def read(file: os.Path): Option[Map[String, String]] = Option.when(os.isFile(file))(DotEnv.parse(os.read(file)))

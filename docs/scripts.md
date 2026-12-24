@@ -355,6 +355,8 @@ Starts, stops and inspects the app as a process of its own, outside the sbt serv
 ```bash
 ./scripts/app.scala start                # compile, run in the background, wait for /v1/health-check
 ./scripts/app.scala migrate              # apply pending Flyway migrations without starting
+./scripts/app.scala migrate --reset      # drop everything in this checkout's dev database first, then migrate
+./scripts/app.scala claim                # record that the database in .env belongs to this checkout
 ./scripts/app.scala restart              # after a code or .env change
 ./scripts/app.scala status               # exit 0 when the app it started answers
 ./scripts/app.scala logs --lines 100     # the end of the newest file in logs/
@@ -369,13 +371,32 @@ Starts, stops and inspects the app as a process of its own, outside the sbt serv
 - When something it did not start is on the port, `start` and `stop` exit 1 and leave it alone. `lsof` tells them which directory it runs in: an app of this checkout, usually a `~reStart` loop, is one to use; one of another checkout is named, with a pointer to `feature.scala setup`. Without an answer from `lsof` they say that it is not clear whose app it is.
 - The health probe is a plain HTTP/1.0 request on a socket it closes at once. A pooled keep-alive connection would make the app's graceful shutdown wait out `HTTP_SHUTDOWN_TIMEOUT`, and `stop` would take 30 seconds instead of 3.
 - `migrate` runs `<package>.main.MigrateMain` in the foreground with the same classpath and environment.
+- Before they compile, `start` and `migrate` look at the database in `.env` and create it when it is missing. They need to reach Postgres for that, and say so when they can't.
+
+### Who owns a database
+
+Every checkout has a database of its own on the shared Postgres. The launcher records the owner as a comment on the database, `dev checkout: <directory>`, so that no checkout migrates, resets or drops another one's data:
+
+| The database in `.env` | `start`, `migrate` | `migrate --reset` |
+| --- | --- | --- |
+| does not exist | create it, owned by this checkout | the same |
+| belongs to this checkout | work | works |
+| belongs to another directory that exists | refuse and name it | refuses |
+| has no owner on record, or one that is gone | work | refuses until you run `claim` |
+
+Only creating a database and `claim` write the owner down. The database of the main checkout comes from docker compose, so it has none until you run `claim` there once. When another existing checkout owns the database, `claim` needs `--take-over`, and names that checkout.
+
+`migrate --reset` is for a migration that you edited or renamed before it was merged. It also refuses while an app is on the port, and unless `APP_ENVIRONMENT` is `dev`.
+
+All of this applies only when `PG_HOST` is this machine. With any other host, `start` and `migrate` neither create the database nor look for an owner, and `--reset` and `claim` refuse. A role without the right to create databases gets the `CREATE DATABASE` statement to pass on to an administrator.
 
 Exit codes: 0 ok, 1 the app is not in the asked-for state or failed to get there, 2 bad arguments, not the project root, no `.env` for a command that needs one, or a linked worktree whose `.env` has the main checkout's port or database. The main checkout only prints a warning when a worktree shares them, so a stray worktree cannot stop it.
 
 ### What it doesn't do
 
 - It doesn't watch sources. Rerun `restart` after a change, or use `~reStart` in an sbt shell.
-- It doesn't start the compose stack or create the database. `doctor.scala` tells you what is missing.
+- It doesn't start the compose stack. `doctor.scala` tells you what is missing.
+- It doesn't guard `~reStart` or `runMain MigrateMain`: those use whatever `.env` names. Run every checkout but the main one through the launcher.
 - It doesn't manage the sbt server. `sbt --client shutdown` still stops that one, and no longer takes the app down with it.
 
 ## `workspace.scala`
@@ -415,6 +436,6 @@ All workflows verify template content (our docs, our scripts). A forked project 
 - `mcp-server.scala` — standalone, no companion files
 - `architecture.scala` + `architecture/` — entry point (CLI) + the extractor, diff and renderers it includes; `architecture/*.test.scala` are its unit tests (`scala-cli test scripts/architecture.scala`)
 - `app.scala` + `app/` — launcher. The decisions (what the pid file and the health check add up to, when to give up, what each command does in each state) are plain functions with munit tests: `scala-cli test scripts/app.scala`
-- `checkout/` — what a checkout knows about itself and the others of the same project: its git worktrees, the settings in each `.env`, and what two of them share. `app.scala` includes it, and its tests run with the launcher's
+- `checkout/` — what a checkout knows about itself and the others of the same project: its git worktrees, the settings in each `.env`, what two of them share, who owns a port and who owns a database. `app.scala` includes it, and its tests run with the launcher's. The ones against a real Postgres run only when `CHECKOUT_TEST_PG_PORT` names the port of a server with user and password `postgres`; they create and drop databases there, so give them a throwaway one
 - `workspace.scala` + `workspace/` — entry point + reading the members, the `AGENTS.md` block, the MCP config merge and the plan of what to change at the root; munit tests: `scala-cli test scripts/workspace.scala`. `doctor.scala` includes `workspace/` for its check
 - `check-links.scala` — standalone; template-only, deleted on init
