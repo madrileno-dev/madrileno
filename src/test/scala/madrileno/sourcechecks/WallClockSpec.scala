@@ -49,11 +49,33 @@ class WallClockSpec extends AnyWordSpec with Matchers with EitherValues {
       )
     }
 
+    "find reads that are imported, renamed or older than java.time" in {
+      in("""import java.time.Instant.now
+           |import java.time.{Instant as JInstant, LocalDate}
+           |object R {
+           |  def f = JInstant.now()
+           |  def g = new Date()
+           |  def h = Calendar.getInstance()
+           |  def i = IO.realTimeInstant
+           |}""".stripMargin) shouldBe Right(
+        List(
+          (1, "imports", "Instant.now"),
+          (4, "R.f", "Instant.now"),
+          (5, "R.g", "new Date()"),
+          (6, "R.h", "Calendar.getInstance"),
+          (7, "R.i", "IO.realTimeInstant")
+        )
+      )
+    }
+
     "leave the effect clock and values named now alone" in {
       in("""object R {
            |  def f(now: Instant) = Clock[IO].realTimeInstant.map(_.isAfter(now))
            |  def g = testClock.now
            |  def h = Instant.parse("2026-01-01T00:00:00Z")
+           |  def i = Date.from(now)
+           |  def j = new Date(0L)
+           |  def k = IO.monotonic
            |}""".stripMargin) shouldBe Right(Nil)
     }
   }
