@@ -204,22 +204,14 @@ addCommandAlias("coverageAll", "; coverage; testFull; coverageReport; coverageOf
 semanticdbEnabled := true
 semanticdbVersion := scalafixSemanticdb.revision
 
-lazy val verifyErrorCodes =
-  taskKey[Unit]("Fails when a router can answer with an error code that no route spec exercises, so the generated contract stays complete.")
-Test / verifyErrorCodes := Def.uncached {
-  val openApi = baseDirectory.value / "target" / "baklava" / "openapi" / "openapi.yml"
-  if (!openApi.exists()) sys.error(s"$openApi is missing; run testFull first so baklava regenerates it")
-  val emitted = (Compile / unmanagedSourceDirectories).value
-    .flatMap(dir => (dir ** "*.scala").get())
-    .flatMap(file => """error\(\s*[A-Za-z.]+\s*,\s*"([a-z-]+)"""".r.findAllMatchIn(IO.read(file)).map(_.group(1)))
-    .toSet
-  val documented           = """result:([a-z-]+)""".r.findAllMatchIn(IO.read(openApi)).map(_.group(1)).toSet
-  val unreachableUnderTest = Set("heapdump-not-supported")
-  val missing              = emitted -- documented -- unreachableUnderTest
-  if (missing.nonEmpty) {
-    sys.error(s"Routers can answer with error codes that no route spec exercises: ${missing.toList.sorted.mkString(", ")}")
-  }
-  streams.value.log.info(s"All ${emitted.size} router error codes appear in the generated contract")
+lazy val verifyContract =
+  taskKey[Unit]("Fails when no router spec exercises a route or an error code a router can answer with, so the generated contract stays complete.")
+Test / verifyContract := Def.uncached {
+  val converter = fileConverter.value
+  val classpath = (Test / fullClasspath).value.map(entry => converter.toPath(entry.data).toString).mkString(java.io.File.pathSeparator)
+  val options   = ForkOptions().withWorkingDirectory(baseDirectory.value).withOutputStrategy(LoggedOutput(streams.value.log))
+  val exitCode  = Fork.java(options, Seq("-cp", classpath, "madrileno.sourcechecks.VerifyContract"))
+  if (exitCode != 0) sys.error("The generated contract is incomplete, see above")
 }
 
 Test / sourceGenerators += Def.task {
@@ -242,5 +234,5 @@ Test / sourceGenerators += Def.task {
 
 lazy val verifyAll = taskKey[Unit]("Performs all verifications to assure that the build will pass CI checks.")
 Test / verifyAll := Def.uncached {
-  Def.sequential(Compile / scalafmtSbtCheck, Compile / scalafmtCheckAll, Compile / compile, Test / testFull, Test / verifyErrorCodes).value
+  Def.sequential(Compile / scalafmtSbtCheck, Compile / scalafmtCheckAll, Compile / compile, Test / testFull, Test / verifyContract).value
 }

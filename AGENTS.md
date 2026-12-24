@@ -41,7 +41,7 @@ Use these skills instead of rebuilding the steps from existing modules:
 * while working, run only the specs for what you changed:
   `sbt --client "testOnly <pkg>.<module>.*"`. Before committing, once:
   `sbt --client "scalafmtAll; scalafixAll; Test/verifyAll"` (format check,
-  compile, every suite, error codes in the contract)
+  compile, every suite, routes and error codes in the contract)
 * after adding or moving modules, services, repositories, events or tables:
   `./scripts/architecture.scala --diff main --mermaid`; fix the new warnings
   and unclassified items, and paste the output into the PR description
