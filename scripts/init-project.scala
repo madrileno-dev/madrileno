@@ -240,7 +240,10 @@ object InitProject {
     val cleanup = "scalafixAll; scalafixAll; scalafmtSbt; scalafmtAll"
     println("Cleaning up auction-leftover imports and formatting (this takes a minute on first run)...")
     val cleaned =
-      try os.proc("sbt", cleanup).call(cwd = root, check = false, stdout = os.Inherit, stderr = os.Inherit).exitCode == 0
+      try
+        os.proc("sbt", cleanup)
+          .call(cwd = root, check = false, stdout = os.Inherit, stderr = os.Inherit, destroyOnExit = false)
+          .exitCode == 0
       catch { case _: IOException => false }
     if (!cleaned) {
       println()
