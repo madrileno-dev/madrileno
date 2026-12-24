@@ -83,6 +83,8 @@ To add another format:
 - **WebP**: add `"com.sksamuel.scrimage" % "scrimage-webp" % scrimageV` and another enum case. The native binaries cover Linux x64, macOS x64+ARM64, Windows x64 — Linux ARM64 / Alpine are not in the bundle, so you'll hit `UnsatisfiedLinkError` at runtime on those platforms unless you ship a compatible binary yourself.
 - **AVIF**: scrimage's AVIF support is rough; expect to write your own.
 
+A new case also goes in the `CHECK` constraint of every column that stores an `ImageFormat` (see [database.md](database.md)).
+
 ## Library choice
 
 - **`com.sksamuel.scrimage:scrimage-core`** does the pixel work — pure-Java ImageIO under the hood, no native deps. `ImmutableImage` is the value type the operations chain through.

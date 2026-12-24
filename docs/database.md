@@ -90,7 +90,7 @@ Three things to know:
 
 - **Codec adapters**, all available inside a `Table` object with skunk's `skunk.codec.all.*` imported:
   - `uuid.as[AuctionImageId]`, `text.as[StorageKey]`, `int4.as[ImagePosition]`: a skunk codec lifted to an opaque type.
-  - `text.asEnum[Status]`: a Scala 3 enum stored as its case name (`TEXT` column, see `FeatureFlagRepository`).
+  - `text.asEnum[Status]`: a Scala 3 enum stored as its case name (`TEXT` column, see `FeatureFlagRepository`). Its migration lists the case names in a constraint, `CHECK (status IN ('Open', 'Closed'))`. A row with a name the enum doesn't have fails to decode, so changing the cases takes more than one deploy (see [deployment.md](deployment.md#migrations-are-a-separate-step)).
   - `timestamptz.asInstant`: `TIMESTAMPTZ` as `Instant`.
   - `.opt`: a nullable column as `Option[A]`.
   - `listOf(text.as[Tag])`: a Postgres array as `List[A]`.

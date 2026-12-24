@@ -249,6 +249,7 @@ Specs in `madrileno.sourcechecks` read the project's own Scala files instead of 
 | Spec | Fails on |
 |---|---|
 | `HandWrittenSqlSpec` | a table or column written as text in a `sql"…"` string under `src/main/scala` (see [database.md](database.md#hand-written-sql)) |
+| `ProviderContributionsSpec` | a module's `route`, `recurringTasks`, `lifecycles` or other provider member that doesn't call the same member of `super`, which drops what the modules mixed in earlier contribute (see [module-anatomy.md](module-anatomy.md)) |
 | `QualifiedNamesSpec` | a name written out from its top-level package, like `java.time.Instant.now()`, in main or test sources |
 | `ModuleBoundariesSpec` | a module importing from `main`, `utils` importing from a module or from `main`, a layer importing from the package of its own module trait |
 | `AgentInstructionsSpec` | a skill whose name isn't its folder or lacks the `backend-` prefix, a doc a skill names that doesn't exist, `AGENTS.md` and `.agents/skills/` listing different skills, a missing `.claude/skills` link (see [ai-assisted-dev.md](ai-assisted-dev.md#skills)) |

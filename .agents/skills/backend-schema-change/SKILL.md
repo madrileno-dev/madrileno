@@ -15,6 +15,10 @@ description: Change the database schema of this backend, a new table or column, 
      soft delete, partial indexes `WHERE deleted_at IS NULL` for lookups,
      `CHECK` constraints for values the domain validates (rows are read with
      the unvalidated constructor)
+   * a column stored with `text.asEnum[X]` lists the cases it may hold in a
+     `CHECK`; adding, renaming or removing a case changes the constraint, and a
+     rename or removal also updates the rows; each takes more than one deploy
+     (doc `deployment`, "Migrations are a separate step")
    * a new `NOT NULL` column on an existing table needs a default or a
      backfill in the same migration
 2. Change the domain, the `Row`, the `RowTable` columns and the DTOs together
@@ -36,7 +40,7 @@ Done when:
 
 * `./scripts/app.scala migrate` applies it
 * `sbt --client "testOnly <pkg>.<module>.repositories.*"` passes
-* `sbt --client "testOnly <pkg>.sourcechecks.HandWrittenSqlSpec"` passes
+* `sbt --client "testOnly <pkg>.sourcechecks.*"` passes
 
 Detail: doc `database` (tables, filters, updating, hand-written SQL,
 migrations).
