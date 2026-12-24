@@ -10,7 +10,7 @@ CREATE TABLE auction_image (
     deleted_at TIMESTAMPTZ,
     width INT,
     height INT,
-    format TEXT,
+    format TEXT CHECK (format IN ('Jpeg', 'Png', 'Gif')),
     analyzed_at TIMESTAMPTZ
 );
 
@@ -19,11 +19,11 @@ CREATE UNIQUE INDEX auction_image_auction_position_idx ON auction_image (auction
 CREATE TABLE auction_image_variant (
     id UUID PRIMARY KEY,
     auction_image_id UUID NOT NULL REFERENCES auction_image(id) ON DELETE CASCADE,
-    spec TEXT NOT NULL,
+    spec TEXT NOT NULL CHECK (spec IN ('Thumb', 'Medium')),
     storage_key TEXT NOT NULL UNIQUE,
     width INT NOT NULL,
     height INT NOT NULL,
-    format TEXT NOT NULL,
+    format TEXT NOT NULL CHECK (format IN ('Jpeg', 'Png', 'Gif')),
     generated_at TIMESTAMPTZ NOT NULL,
     UNIQUE (auction_image_id, spec)
 );
