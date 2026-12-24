@@ -41,7 +41,7 @@ private[sourcechecks] object AgentInstructions {
     }
 
   def docsNamed(text: String): Set[String] =
-    """doc `([a-z0-9-]+)`""".r.findAllMatchIn(text).map(_.group(1)).toSet
+    """doc\s+`([a-z0-9-]+)`""".r.findAllMatchIn(text).map(_.group(1)).toSet
 
   def skillsNamed(text: String): Set[String] =
     """`(backend-[a-z0-9-]+)`""".r.findAllMatchIn(text).map(_.group(1)).toSet

@@ -20,6 +20,7 @@
 
 import mainargs.{Flag, ParserForMethods, arg, main}
 
+import java.util.Locale
 import java.util.regex.Matcher
 
 object InitProject {
@@ -99,6 +100,7 @@ object InitProject {
     //     link graph it walks no longer exists locally.
     val templateCiFiles = List(
       root / ".github" / "workflows" / "link-check.yml",
+      root / ".github" / "workflows" / "parallel-work.yml",
       root / ".github" / "workflows" / "script-tests.yml",
       root / ".github" / "workflows" / "site-dispatch.yml",
       root / ".github" / "workflows" / "workspace.yml",
@@ -150,6 +152,14 @@ object InitProject {
         } else None
       }
       .toList
+
+    // Older Compose versions refuse upper case in the stack's name.
+    val composeFile = root / "docker-compose.yml"
+    if (os.exists(composeFile))
+      os.write.over(
+        composeFile,
+        """(?m)^name: .*$""".r.replaceAllIn(os.read(composeFile), line => Matcher.quoteReplacement(line.matched.toLowerCase(Locale.ROOT)))
+      )
 
     // 3. Rename the source directories.
     for {
@@ -221,7 +231,7 @@ object InitProject {
     println(s"Deleted: ${deleted.size} auction-related paths")
     if (templateCiFiles.nonEmpty)
       println(
-        s"Deleted: ${templateCiFiles.size} template-internal CI files (link-check + script-tests + site-dispatch + workspace workflows, check-links.scala)"
+        s"Deleted: ${templateCiFiles.size} template-internal CI files (link-check + parallel-work + script-tests + site-dispatch + workspace workflows, check-links.scala)"
       )
     if (licenseDeleted) println("Deleted: LICENSE (the template's Apache-2.0 — generated projects may relicense freely)")
     if (docsDeleted) println("Deleted: docs/ (pass --keep-docs to retain a local copy; the MCP server serves them from the pinned ref)")

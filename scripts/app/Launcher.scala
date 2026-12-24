@@ -1,9 +1,18 @@
 package app
 
+import checkout.{Checkout, PortOwner}
+
 object Launcher {
   final case class Result(exitCode: Int, message: String)
 
   trait System {
+    def checkout: Checkout
+    def port: Int
+    def environment: String
+    def portOwner(): PortOwner
+    def prepareDatabase(): Either[String, List[String]]
+    def resettable(): Either[String, Boolean]
+    def clean(): Either[String, Int]
     def currentState(): AppState
     def compile(): Either[String, Unit]
     def spawn(): Either[String, Long]
@@ -15,8 +24,20 @@ object Launcher {
     def url: String
   }
 
-  private val foreign =
-    "an app answers the health check but was not started by this launcher (a developer's `~reStart` loop?): use it, or stop it yourself"
+  private def notStartedHere(sys: System): Result =
+    Result(
+      1,
+      sys.portOwner() match {
+        case PortOwner.Directory(dir) if dir == sys.checkout.root =>
+          s"an app of this checkout is on port ${sys.port} but was not started by this launcher (a developer's `~reStart` loop?): " +
+            "use it, or stop it yourself"
+        case PortOwner.Directory(dir) =>
+          s"port ${sys.port} belongs to an app in $dir, not to this checkout, so do not test against it: ${sys.checkout.portAdvice}"
+        case _ =>
+          s"an app is on port ${sys.port}, but it is not clear which checkout it belongs to, so do not assume it is this one: " +
+            (if (sys.checkout.linked) sys.checkout.portAdvice else "find out what it is, or set another PORT in .env")
+      }
+    )
 
   def start(
     sys: System,
@@ -26,7 +47,7 @@ object Launcher {
     sys.currentState() match {
       case AppState.Running(pid)  => Result(0, s"app already running (pid $pid) at ${sys.url}")
       case AppState.Starting(pid) => Result(1, s"app is still starting (pid $pid); `app status` to check, `app stop` to give up")
-      case AppState.Foreign       => Result(1, foreign)
+      case AppState.Foreign       => notStartedHere(sys)
       case AppState.Stale(_)      =>
         sys.forgetPid()
         launch(sys, compileFirst, migrateFirst)
@@ -37,21 +58,63 @@ object Launcher {
     sys: System,
     compileFirst: Boolean,
     migrateFirst: Boolean
+  ): Result =
+    if (sys.portOwner() != PortOwner.Nobody) notStartedHere(sys)
+    else
+      onPreparedDatabase(sys) {
+        compiled(sys, compileFirst)
+          .orElse(if (migrateFirst) migrated(sys, s". Last log lines:\n${sys.logTail()}") else None)
+          .getOrElse(spawnAndAwait(sys))
+      }
+
+  def migrate(
+    sys: System,
+    compileFirst: Boolean,
+    reset: Boolean
   ): Result = {
-    val compiled = if (compileFirst) sys.compile() else Right(())
-    compiled match {
-      case Left(output) => Result(1, s"compile failed:\n$output")
-      case Right(())    =>
-        val migrated = if (migrateFirst) migrate(sys) else None
-        migrated.getOrElse(spawnAndAwait(sys))
-    }
+    def run(clean: Boolean): Result =
+      onPreparedDatabase(sys) {
+        compiled(sys, compileFirst)
+          .orElse(if (clean) cleaned(sys) else None)
+          .orElse(migrated(sys, ""))
+          .getOrElse(Result(0, if (clean) "database reset, its schema is up to date" else "database schema is up to date"))
+      }
+    if (!reset) run(clean = false)
+    else notResettable(sys).getOrElse(sys.resettable().fold(Result(1, _), owned => run(clean = owned)))
   }
 
-  private def migrate(sys: System): Option[Result] =
-    sys.migrate() match {
-      case Left(reason) => Some(Result(1, s"migrations could not be run: $reason"))
+  private def notResettable(sys: System): Option[Result] =
+    sys.currentState() match {
+      case AppState.Running(_) | AppState.Starting(_) => Some(Result(1, "the app is running: `./scripts/app.scala stop` first, then reset"))
+      case _ if sys.portOwner() != PortOwner.Nobody   => Some(notStartedHere(sys))
+      case _ if sys.environment != "dev"              => Some(Result(1, s"APP_ENVIRONMENT is ${sys.environment}: only a dev database can be reset"))
+      case AppState.Foreign | AppState.Stale(_) | AppState.Stopped => None
+    }
+
+  private def onPreparedDatabase(sys: System)(next: => Result): Result =
+    sys.prepareDatabase() match {
+      case Left(reason) => Result(1, reason)
+      case Right(notes) =>
+        val result = next
+        result.copy(message = (notes :+ result.message).mkString("\n"))
+    }
+
+  private def compiled(sys: System, compileFirst: Boolean): Option[Result] =
+    if (compileFirst) sys.compile().left.toOption.map(output => Result(1, s"compile failed:\n$output")) else None
+
+  private def cleaned(sys: System): Option[Result] = failure(sys.clean(), "the reset", "")
+
+  private def migrated(sys: System, detail: => String): Option[Result] = failure(sys.migrate(), "migrations", detail)
+
+  private def failure(
+    outcome: Either[String, Int],
+    what: String,
+    detail: => String
+  ): Option[Result] =
+    outcome match {
+      case Left(reason) => Some(Result(1, s"$what could not be run: $reason"))
       case Right(0)     => None
-      case Right(code)  => Some(Result(1, s"migrations failed (exit $code). Last log lines:\n${sys.logTail()}"))
+      case Right(code)  => Some(Result(1, s"$what failed (exit $code)$detail"))
     }
 
   private def spawnAndAwait(sys: System): Result =
@@ -89,7 +152,7 @@ object Launcher {
       case AppState.Stale(_)      =>
         sys.forgetPid()
         Result(0, "app not running (removed a stale pid file)")
-      case AppState.Foreign => Result(1, foreign)
+      case AppState.Foreign => notStartedHere(sys)
       case AppState.Stopped => Result(0, "app not running")
     }
 
@@ -110,7 +173,7 @@ object Launcher {
       case AppState.Stale(_)      =>
         sys.forgetPid()
         Result(1, "app not running (removed a stale pid file)")
-      case AppState.Foreign => Result(1, foreign)
+      case AppState.Foreign => notStartedHere(sys)
       case AppState.Stopped => Result(1, "app not running")
     }
 

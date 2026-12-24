@@ -13,7 +13,7 @@ Both listen on `localhost` and are wired in the project-scoped `.mcp.json` (Clau
 
 ## Why Metals matters here
 
-[`AGENTS.md`](../AGENTS.md), the instruction file most coding agents read, tells the assistant to compile and test through tools rather than shelling out, and to use `import-build` after editing `build.sbt`, `find-dep` to look up dependencies, and `inspect` to read a class's API. **Those tools come from the Metals MCP server.** Without it, the assistant can't honor those instructions — so if you're following `AGENTS.md`, start Metals first. Claude Code reads the same file through `CLAUDE.md`, which holds a single `@AGENTS.md` import.
+[`AGENTS.md`](../AGENTS.md), the instruction file most coding agents read, tells the assistant to compile and test with `sbt --client`, and to prefer the Metals tools in the main checkout when they are there: `compile-module` and `test`, `import-build` after editing `build.sbt`, `find-dep` to look up dependencies, and `inspect` to read a class's API. **Those tools come from the Metals MCP server.** It serves the checkout it was started in, so start it in the main one. In any other checkout the assistant uses `sbt --client`, because the answers would be about the main checkout's code; if you start Metals there instead, tell it. Claude Code reads the same file through `CLAUDE.md`, which holds a single `@AGENTS.md` import.
 
 ## Start the servers
 
@@ -25,7 +25,7 @@ Each is a long-lived process. Run them in their own terminals, or background the
 scala-cli run --dep org.scalameta:metals-mcp_2.13:1.6.7 -- --workspace "$PWD" --port 8911
 ```
 
-First launch imports the build via Bloop (runs `sbt bloopInstall`) and builds a Metals index under `.metals/` — both are gitignored caches, regenerated on demand. The server then serves MCP over HTTP on the port you pinned.
+First launch imports the build via Bloop (runs `sbt bloopInstall`) and builds a Metals index under `.metals/` — both are gitignored caches, regenerated on demand. Until the import is done, `compile-module` reports success without compiling anything; `list-modules` shows the project once it is ready. The server then serves MCP over HTTP on the port you pinned.
 
 **madrileno** — see [mcp.md](mcp.md) for what it serves and how the upstream pin works:
 
@@ -79,14 +79,35 @@ A skill works without the docs, which `init-project` deletes by default: it carr
 
 Started in a directory that holds this backend and its apps, an assistant finds none of the above: instructions, skills and MCP config are read from where it starts, not from below. `./scripts/workspace.scala generate` writes them at that parent; see [workspace.md](workspace.md).
 
+## Several features at once, one agent each
+
+Two or three agents can work at the same time when each has a checkout of its own. This is one feature from start to finish; what the checkouts share is in [parallel-work.md](parallel-work.md).
+
+1. **Choose.** Features in separate modules run well side by side. Two that change the same table are better done one after the other: the second one would be rebuilt on top of the first anyway.
+2. **Start.** Give the agent a worktree and open the session in it:
+
+   ```bash
+   claude --worktree invoices                               # Claude Code creates the worktree itself
+
+   git worktree add -b invoices ../item-library-invoices    # or by hand, for any agent
+   cd ../item-library-invoices
+   ./scripts/feature.scala setup
+   ```
+
+   With `claude --worktree`, the agent runs `setup` when it first needs the app, because `AGENTS.md` tells it to. Docker has to be running, with the stack up: `docker compose up -d` once, in the main checkout. Claude Code asks once whether it may trust a new directory.
+3. **What the agent knows.** `AGENTS.md` gives it the rules: `setup` before the app or the database, `sbt --client` in place of Metals, never test against an app of another checkout, and leave the shared stack alone. `setup` gives it the port and the database, and `./scripts/app.scala start` prints the URL. If it gets something wrong, the launcher refuses and names the command to run.
+4. **Hand over.** The agent runs the full checks, adds the architecture diff to the description and opens the PR. With three PRs waiting, start each review from that diff, as below. It shows which ones need a close read, and which ones touch the same modules.
+5. **When another feature is merged first.** Tell the agent to rebase. `AGENTS.md` has the steps: move the migration if its number is taken, reset its own database, run the tests again, push with `--force-with-lease`. Two features that both add a module always conflict in `ApplicationLoader.scala` and `TestData.scala`, where the scaffold adds their lines at the same spot. Both sides stay. A web or mobile app then needs its contract synced again. Never merge the generated contract by hand.
+6. **Finish.** After the merge, stop the app and the sbt server, remove the worktree, and drop its database with `./scripts/feature.scala prune`. Claude Code offers to remove its own worktrees when the session ends; one that is left over can still be [locked](parallel-work.md#finishing). It doesn't know about the database, so `prune` is still yours to run.
+
 ## Reviewing what the assistant built
 
-An assistant can hand over a large change faster than anyone can read it. Start the review from the architecture rather than the line diff. `./scripts/architecture.scala --diff main` writes an HTML map of what the branch changed:
+An assistant can hand over a large change faster than anyone can read it. Start the review from the architecture rather than the line diff. `./scripts/architecture.scala --diff origin/main` writes an HTML map of what the branch changed:
 - new modules, services and repositories
 - new dependencies between modules
 - events and tables
 
-It starts with the blast radius: how many modules changed, how many others depend on what changed, and whether anything is hard to undo, such as a dropped column or an edited migration. A low one may need only a skim, a high one a close read. It also warns where the change drifts from the template's conventions. `AGENTS.md` tells the assistant to run the same check, as Mermaid (`--diff main --mermaid`), after changes that add or move modules, services, repositories, events or tables, and to fix the new warnings and unclassified items it lists. It also tells the assistant to paste that output into the PR description, so the picture is already there when you open the PR. See [scripts.md](scripts.md#architecturescala).
+It starts with the blast radius: how many modules changed, how many others depend on what changed, and whether anything is hard to undo, such as a dropped column or an edited migration. A low one may need only a skim, a high one a close read. It also warns where the change drifts from the template's conventions. `AGENTS.md` tells the assistant to run the same check, as Mermaid (`--diff origin/main --mermaid`), after changes that add or move modules, services, repositories, events or tables, and to fix the new warnings and unclassified items it lists. It also tells the assistant to paste that output into the PR description, so the picture is already there when you open the PR. See [scripts.md](scripts.md#architecturescala).
 
 ## How the assistant runs the app
 
@@ -94,6 +115,6 @@ The assistant never runs a watch loop, `sbt run`, or a bare `sbt` shell: all of 
 
 - `./scripts/app.scala start` compiles through the sbt client, applies pending migrations, runs the app in its own process and returns once `/v1/health-check` answers. When it fails, the message carries the last log lines, and no half-started app is left behind.
 - `./scripts/app.scala restart` after a code change or a `.env` change; `stop`, `status` and `logs` do what they say.
-- When `start` reports an app it did not start, that is usually your `~reStart` loop, which rebuilds on save. The assistant uses that app and leaves it alone, because only one of them can own the port.
+- When `start` reports an app of this checkout that it did not start, that is usually your `~reStart` loop, which rebuilds on save. The assistant uses that app and leaves it alone, because only one of them can own the port. When the app belongs to another checkout, the assistant doesn't test against it: in a git worktree it runs `./scripts/feature.scala setup` for a port of its own, in your main checkout it tells you.
 
 `AGENTS.md` states the same rules, so the assistant follows them without being told.

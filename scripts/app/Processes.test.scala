@@ -29,8 +29,7 @@ class ProcessesSuite extends munit.FunSuite {
   }
 
   test("the pid file round-trips and reads as None when missing or garbage") {
-    val dir  = os.temp.dir()
-    val file = dir / "app.pid"
+    val file = PidFile.of(os.temp.dir())
     assertEquals(PidFile.read(file), None)
     PidFile.write(file, 4242L)
     assertEquals(PidFile.read(file), Some(4242L))

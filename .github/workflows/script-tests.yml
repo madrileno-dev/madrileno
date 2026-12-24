@@ -56,6 +56,8 @@ jobs:
       - uses: VirtusLab/scala-cli-setup@d320e01a605bf27128a5657575382668f83ef34e # v1
       - name: Unit-test the app launcher
         run: scala-cli test scripts/app.scala
+      - name: Unit-test the setup of parallel checkouts
+        run: scala-cli test scripts/feature.scala
 
   run-doctor:
     runs-on: ubuntu-latest
@@ -105,6 +107,7 @@ jobs:
           test ! -d src/main/scala/madrileno || { echo "old package dir still present"; exit 1; }
           test -f .madrileno-ref || { echo ".madrileno-ref not written"; exit 1; }
           test ! -f .github/workflows/link-check.yml || { echo "link-check workflow not deleted"; exit 1; }
+          test ! -f .github/workflows/parallel-work.yml || { echo "parallel-work workflow not deleted"; exit 1; }
           test ! -f .github/workflows/script-tests.yml || { echo "script-tests workflow not deleted"; exit 1; }
           test ! -f .github/workflows/site-dispatch.yml || { echo "site-dispatch workflow not deleted"; exit 1; }
           test ! -f .github/workflows/workspace.yml || { echo "workspace workflow not deleted"; exit 1; }

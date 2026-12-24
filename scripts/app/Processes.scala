@@ -31,6 +31,8 @@ object Processes {
 }
 
 object PidFile {
+  def of(root: os.Path): os.Path = root / "target" / "app" / "app.pid"
+
   def read(path: os.Path): Option[Long] =
     Option.when(os.isFile(path))(os.read(path).trim).flatMap(_.toLongOption)
 

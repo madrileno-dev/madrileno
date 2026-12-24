@@ -39,7 +39,7 @@ Done when:
 * `sbt --client "testOnly <pkg>.<aggregate>.*"` passes, with the package in
   lower case (`madrileno.loan.*`): a pattern that matches nothing passes too,
   with no tests run
-* `./scripts/architecture.scala --diff main --mermaid` lists no new warnings
+* `./scripts/architecture.scala --diff origin/main --mermaid` lists no new warnings
 
 Detail: doc `adding-a-module` (the eight steps and the sharp edges), doc
 `module-anatomy`; `madrileno_module("user")` shows a finished module.

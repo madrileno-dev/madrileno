@@ -1,8 +1,10 @@
+name: madrileno
+
 services:
   postgres:
     image: postgres:18 # the tests run on the same version: TestPostgres.image
     environment:
-      POSTGRES_DB: ${PG_DATABASE:-madrileno}
+      POSTGRES_DB: madrileno
       POSTGRES_USER: ${PG_USER:-postgres}
       POSTGRES_PASSWORD: ${PG_PASSWORD:-postgres}
     ports:

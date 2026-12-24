@@ -56,7 +56,7 @@ Watch loops, `sbt run`, and a bare `sbt` shell never return, so a script, a CI s
 
 `start` compiles through the sbt client (a no-op well under a second when nothing changed), applies pending migrations (about a second when there are none), runs `Main` from the classpath that `compile` caches in `target/console-classpath`, and waits up to 60 seconds for the health check. It exits 1 with the last log lines when the app dies or never answers, and in the second case stops the half-started process, so a failed `start` leaves nothing running. The app reads `.env` at every start, unlike the sbt server, which caches it. The pid lives in `target/app/app.pid`; `--help` lists the options, [scripts.md](scripts.md#appscala) the details.
 
-`start` refuses when something answers the health check that it did not start, typically a `~reStart` loop in a terminal, because only one app can bind the port. Use that app, or stop it where it was started.
+`start` refuses when the port is taken by something it did not start, because only one app can bind it, and names the directory that app runs in. If it is this checkout, it is typically a `~reStart` loop in a terminal: use that app, or stop it where it was started. If it is another checkout, it runs other code: run `./scripts/feature.scala setup` in the one of the two that is not your main checkout, which gives it a port of its own ([parallel-work.md](parallel-work.md)).
 
 The dev setup leaves three kinds of background processes. Each has its own stop command:
 
@@ -64,7 +64,7 @@ The dev setup leaves three kinds of background processes. Each has its own stop 
 | --- | --- | --- |
 | App JVM | `./scripts/app.scala start`, or a `~reStart` loop | `./scripts/app.scala stop`, or `reStop` in that sbt shell |
 | sbt server | the first `sbt --client` call | `sbt --client shutdown` (also stops an app started by `reStart`; not one started by the launcher, and not the [JVM of a test run](testing-guide.md#tests-run-in-a-jvm-of-their-own)) |
-| Postgres | `docker compose up -d` | `docker compose stop` (`docker compose down -v` also wipes its data) |
+| Postgres | `docker compose up -d` | `docker compose stop`, which stops it for every checkout (`docker compose down -v` also wipes the databases of all of them) |
 | Mailpit, OpenObserve, Silo (optional) | `docker compose --profile full up -d` | `docker compose stop mailpit openobserve silo` |
 
 `sbt --client reStart` and `reStop` still work in an sbt shell. How a coding assistant is expected to use it is in [ai-assisted-dev.md](ai-assisted-dev.md#how-the-assistant-runs-the-app).
@@ -151,6 +151,8 @@ Seed dev data:
 
 `SeedMain` is an `IOApp` mirroring `MigrateMain`'s shape. Refuses to run unless `app.environment == Environment.Dev`. Ships with 3 demo users (`demo@`, `alice@`, `bob@` at example.com) each with a matching `UserAuth` row for `Provider.Dev`, so `POST /v1/auth/dev` with body `{"email": "demo@example.com"}` logs you in as the seeded UUID immediately — no auto-creation needed. The seed body is at the bottom of `SeedMain.scala` — idempotent (find-or-create on stable UUIDs, with reconciliation for pre-existing `UserAuth` rows pointing at different user_ids). Edit it to add your own records.
 
+In a checkout other than the main one, use `./scripts/app.scala migrate`: it creates the checkout's database when it is missing and checks that no other checkout owns it.
+
 Run a migration after:
 - Adding a migration under `src/main/resources/db/migration/`.
 - `docker compose down -v` (which wipes the volume).
@@ -170,7 +172,7 @@ Either way, sbt itself doesn't need to be running for the IDE to work — they r
 Sbt's file watcher occasionally drops events on case-only renames or rapid saves. Hit Enter in the sbt shell to force a re-trigger; if that fails, exit (`exit` or Ctrl-D) and re-launch.
 
 **Compile errors that don't go away after fixing the source.**
-Stale incremental compile state. Run `clean` then `compile`. If it still fails, kill any running sbt server (`pkill -f sbt-launch` or remove `~/.sbt/1.0/server/`) and start fresh.
+Stale incremental compile state. Run `clean` then `compile`. If it still fails, stop this checkout's sbt server with `sbt --client shutdown` and start fresh.
 
 **`.env` change not picked up.**
 The dotenv plugin reads `.env` into the sbt server once, at JVM startup. Restart sbt. `run` starts a JVM of its own and gives it the current values from `.env` each time. Tests never get them: their JVM runs in the environment sbt was started in.
@@ -182,7 +184,7 @@ The sbt JVM's heap lives in `.jvmopts` (committed) — bump `-Xmx` there and res
 You've opted into `SBT_TPOLECAT_DEV=true` and the local build is in relaxed mode. Reproduce CI strictness with `SBT_TPOLECAT_DEV= sbt --client compile`, or comment out `SBT_TPOLECAT_DEV` in your `.env` to revert to the strict default.
 
 **A migration fails with a checksum mismatch.**
-You edited a migration that's already been applied. Either roll back the file change or `runMain madrileno.main.MigrateMain clean` your dev DB and re-migrate (only on dev — never on shared environments).
+You edited a migration that's already been applied, or two branches used the same number. Either roll back the file change, or stop the app and run `./scripts/app.scala migrate --reset`, which empties this checkout's dev database and applies every migration again. It asks for `./scripts/app.scala claim` first when the database has no owner on record. Which migration to move when two have the same number is in [parallel-work.md](parallel-work.md#migration-numbers).
 
 **OpenObserve traces tab is empty.**
 Streams are created on first ingest; hit the app a few times, refresh, give it a moment. If it's still empty, check that `.env` has `OTEL_SDK_DISABLED=false` (the stock value is `true`, for the Postgres-only stack) and the `OTEL_EXPORTER_OTLP_*` endpoints.
@@ -209,8 +211,8 @@ sbt --client "testOnly *AuctionServiceSpec -- -z 'closes auction'"
 # regenerate OpenAPI without running every test
 sbt --client "testOnly *RouterSpec"
 
-# wipe dev DB and start over
-docker compose down -v && docker compose up -d && sleep 2 && sbt --client "runMain madrileno.main.MigrateMain"
+# empty this checkout's dev DB and start over (the first time in the main checkout: ./scripts/app.scala claim)
+./scripts/app.scala stop; ./scripts/app.scala migrate --reset
 ```
 
 ## Adding a dependency

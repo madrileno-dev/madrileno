@@ -284,7 +284,7 @@ object MCPServer {
          |
          |${scripts.map(s => s"- $s").mkString("\n")}
          |
-         |`scaffold-module` is the one you reach for when adding new aggregates (see top of this overview). `architecture` maps the modules, their dependencies, events, tasks and tables: after adding or moving any of those, run `./scripts/architecture.scala --diff main --mermaid`, fix the new warnings it lists and paste its output into the PR description. Every script prints its options with `--help`.
+         |`scaffold-module` is the one you reach for when adding new aggregates (see top of this overview). `architecture` maps the modules, their dependencies, events, tasks and tables: after adding or moving any of those, run `./scripts/architecture.scala --diff origin/main --mermaid`, fix the new warnings it lists and paste its output into the PR description. Every script prints its options with `--help`.
          |
          |## Available tools
          |

@@ -42,6 +42,8 @@ Build bottom-up and compile and test each layer before the next: the migration f
 
 ## Step 1 — Migration
 
+The number is one above the highest on the base branch. If you edit or rename the file after applying it, and it isn't merged yet, `./scripts/app.scala migrate --reset` starts your dev database over ([parallel-work.md](parallel-work.md#migration-numbers)).
+
 ```sql
 CREATE TABLE product(
     id UUID PRIMARY KEY,

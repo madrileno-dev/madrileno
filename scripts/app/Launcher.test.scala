@@ -1,5 +1,7 @@
 package app
 
+import checkout.{Checkout, PortOwner}
+
 import scala.collection.mutable.ListBuffer
 import scala.concurrent.duration.*
 
@@ -10,8 +12,20 @@ class LauncherSuite extends munit.FunSuite {
     spawnResult: Either[String, Long] = Right(100L),
     health: Health.Outcome = Health.Ready,
     stopResult: Processes.StopOutcome = Processes.Stopped,
-    migrateResult: Either[String, Int] = Right(0))
+    migrateResult: Either[String, Int] = Right(0),
+    owner: PortOwner = PortOwner.Nobody,
+    prepareResult: Either[String, List[String]] = Right(Nil),
+    resettableResult: Either[String, Boolean] = Right(true),
+    cleanResult: Either[String, Int] = Right(0),
+    val environment: String = "dev",
+    linked: Boolean = true)
       extends Launcher.System {
+    val checkout                                = Checkout(os.root / "work" / "shop", linked, None, None, Nil)
+    val port                                    = 9000
+    def portOwner(): PortOwner                  = owner
+    def prepareDatabase()                       = prepareResult
+    def resettable()                            = resettableResult
+    def clean(): Either[String, Int]            = { actions += "clean"; cleanResult }
     val actions                                 = ListBuffer.empty[String]
     def currentState(): AppState                = state
     def compile(): Either[String, Unit]         = { actions += "compile"; compileResult }
@@ -32,12 +46,139 @@ class LauncherSuite extends munit.FunSuite {
     assertEquals(sys.actions.toList, Nil)
   }
 
-  test("start when something else owns the port refuses and names the situation") {
-    val sys = Fake(AppState.Foreign)
+  private val own       = PortOwner.Directory(os.root / "work" / "shop")
+  private val elsewhere = PortOwner.Directory(os.root / "work" / "other")
+
+  test("start on an app of this checkout that it did not start says to use it") {
+    val sys = Fake(AppState.Foreign, owner = own)
     val r   = Launcher.start(sys, compileFirst = true)
     assertEquals(r.exitCode, 1)
-    assert(r.message.contains("not started by this launcher"), r.message)
+    assert(r.message.contains("not started by this launcher") && r.message.contains("use it, or stop it yourself"), r.message)
     assertEquals(sys.actions.toList, Nil)
+  }
+
+  test("start on another checkout's app names it, points to setup and does not recommend the app") {
+    val r = Launcher.start(Fake(AppState.Foreign, owner = elsewhere), compileFirst = true)
+    assertEquals(r.exitCode, 1)
+    assert(r.message.contains("/work/other") && r.message.contains("./scripts/feature.scala setup"), r.message)
+    assert(!r.message.contains("use it"), r.message)
+  }
+
+  test("in the main checkout, another checkout's app does not make the main one move") {
+    val r = Launcher.start(Fake(AppState.Foreign, owner = elsewhere, linked = false), compileFirst = true)
+    assert(r.message.contains("/work/other") && r.message.contains("not your main checkout"), r.message)
+    assert(!r.message.contains("gives this checkout"), r.message)
+  }
+
+  test("start on an app nobody can place recommends neither using nor stopping it") {
+    List(true -> "./scripts/feature.scala setup", false -> "PORT in .env").foreach { (linked, advice) =>
+      val r = Launcher.start(Fake(AppState.Foreign, owner = PortOwner.Unknown, linked = linked), compileFirst = true)
+      assertEquals(r.exitCode, 1)
+      assert(r.message.contains("not clear which checkout") && r.message.contains(advice), r.message)
+      assert(!r.message.contains("use it") && !r.message.toLowerCase.contains("stop it"), r.message)
+    }
+  }
+
+  test("an app in a worktree inside this checkout is another checkout's") {
+    val nested = os.root / "work" / "shop" / ".claude" / "worktrees" / "x"
+    val r      = Launcher.start(Fake(AppState.Foreign, owner = PortOwner.Directory(nested)), compileFirst = true)
+    assert(r.message.contains(nested.toString) && !r.message.contains("use it"), r.message)
+  }
+
+  test("a port taken by something that is not healthy stops the start before the compile") {
+    List(AppState.Stopped, AppState.Stale(3L)).foreach { state =>
+      val sys = Fake(state, owner = elsewhere)
+      val r   = Launcher.start(sys, compileFirst = true)
+      assertEquals(r.exitCode, 1)
+      assert(r.message.contains("/work/other"), r.message)
+      assert(!sys.actions.contains("compile"), sys.actions)
+    }
+  }
+
+  test("start refuses before the compile when the database belongs to another checkout") {
+    val sys = Fake(AppState.Stopped, prepareResult = Left("database shop belongs to the checkout in /work/other"))
+    val r   = Launcher.start(sys, compileFirst = true)
+    assertEquals(r.exitCode, 1)
+    assert(r.message.contains("/work/other"), r.message)
+    assertEquals(sys.actions.toList, Nil)
+  }
+
+  test("start says what was done to the database, also when it fails later") {
+    val notes = Right(List("created database shop_inv"))
+    val ok    = Launcher.start(Fake(AppState.Stopped, prepareResult = notes), compileFirst = true)
+    assert(ok.message.startsWith("created database shop_inv\n") && ok.message.contains("app ready"), ok.message)
+    val failed = Launcher.start(Fake(AppState.Stopped, prepareResult = notes, compileResult = Left("boom")), compileFirst = true)
+    assert(failed.message.contains("created database shop_inv") && failed.message.contains("boom"), failed.message)
+  }
+
+  test("migrate prepares the database, compiles and migrates, with an app running or not") {
+    List(AppState.Stopped, AppState.Running(5L)).foreach { state =>
+      val sys = Fake(state, prepareResult = Right(List("created database shop_inv")))
+      val r   = Launcher.migrate(sys, compileFirst = true, reset = false)
+      assertEquals(r.exitCode, 0)
+      assertEquals(sys.actions.toList, List("compile", "migrate"))
+      assert(r.message.contains("created database shop_inv") && r.message.contains("up to date"), r.message)
+    }
+  }
+
+  test("migrate reports a refused database, a failed compile and failed migrations") {
+    val refused = Fake(AppState.Stopped, prepareResult = Left("not yours"))
+    assertEquals(Launcher.migrate(refused, compileFirst = true, reset = false), Launcher.Result(1, "not yours"))
+    assertEquals(refused.actions.toList, Nil)
+    val uncompiled = Fake(AppState.Stopped, compileResult = Left("Foo.scala:3"))
+    assert(Launcher.migrate(uncompiled, compileFirst = true, reset = false).message.contains("Foo.scala:3"))
+    assertEquals(uncompiled.actions.toList, List("compile"))
+    assertEquals(Launcher.migrate(Fake(AppState.Stopped, migrateResult = Right(1)), compileFirst = false, reset = false).exitCode, 1)
+  }
+
+  test("migrate --reset cleans, then migrates") {
+    val sys = Fake(AppState.Stopped)
+    assertEquals(Launcher.migrate(sys, compileFirst = true, reset = true).exitCode, 0)
+    assertEquals(sys.actions.toList, List("compile", "clean", "migrate"))
+  }
+
+  test("migrate --reset on a missing database creates and migrates it") {
+    val sys = Fake(AppState.Stopped, resettableResult = Right(false), prepareResult = Right(List("created database shop_inv")))
+    val r   = Launcher.migrate(sys, compileFirst = true, reset = true)
+    assertEquals(sys.actions.toList, List("compile", "migrate"))
+    assert(r.message.contains("created database shop_inv"), r.message)
+  }
+
+  test("migrate --reset refuses a database that was not owned before") {
+    val sys = Fake(AppState.Stopped, resettableResult = Left("run claim first"))
+    assertEquals(Launcher.migrate(sys, compileFirst = true, reset = true), Launcher.Result(1, "run claim first"))
+    assertEquals(sys.actions.toList, Nil)
+  }
+
+  test("migrate --reset refuses while an app is on the port") {
+    val running = List(
+      Fake(AppState.Running(5L), owner = own),
+      Fake(AppState.Starting(5L)),
+      Fake(AppState.Foreign, owner = own),
+      Fake(AppState.Stopped, owner = own)
+    )
+    running.foreach { sys =>
+      val r = Launcher.migrate(sys, compileFirst = true, reset = true)
+      assertEquals(r.exitCode, 1)
+      assert(r.message.contains("stop"), r.message)
+      assertEquals(sys.actions.toList, Nil)
+    }
+  }
+
+  test("migrate --reset refuses outside dev") {
+    val sys = Fake(AppState.Stopped, environment = "staging")
+    val r   = Launcher.migrate(sys, compileFirst = true, reset = true)
+    assertEquals(r.exitCode, 1)
+    assert(r.message.contains("staging"), r.message)
+    assertEquals(sys.actions.toList, Nil)
+  }
+
+  test("a failed clean stops there") {
+    List(Right(1), Left("no MigrateMain")).foreach { result =>
+      val sys = Fake(AppState.Stopped, cleanResult = result)
+      assertEquals(Launcher.migrate(sys, compileFirst = false, reset = true).exitCode, 1)
+      assertEquals(sys.actions.toList, List("clean"))
+    }
   }
 
   test("start compiles, migrates, spawns, waits, and reports the url and pid") {
@@ -141,10 +282,10 @@ class LauncherSuite extends munit.FunSuite {
   }
 
   test("stop leaves a foreign app alone and says so") {
-    val sys = Fake(AppState.Foreign)
+    val sys = Fake(AppState.Foreign, owner = elsewhere)
     val r   = Launcher.stop(sys)
     assertEquals(r.exitCode, 1)
-    assert(r.message.contains("not started by this launcher"), r.message)
+    assert(r.message.contains("/work/other"), r.message)
     assertEquals(sys.actions.toList, Nil)
   }
 
