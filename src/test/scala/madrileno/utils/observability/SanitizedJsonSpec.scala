@@ -1,7 +1,7 @@
 package madrileno.utils.observability
 
-import io.circe.Json
 import io.circe.parser.parse
+import io.circe.{Decoder, Json}
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 
@@ -53,6 +53,17 @@ class SanitizedJsonSpec extends AnyWordSpec with Matchers {
     "sanitize a payload that is a single value" in {
       sanitized("\"reset-token\"") shouldBe Json.fromString("<string 11>")
       sanitized("42") shouldBe Json.fromString("<number>")
+    }
+
+    "name the place a payload can't be read at, without keys that don't look like field names" in {
+      def pathOf[A: Decoder](text: String): String = Decoder[A].decodeJson(json(text)).fold(SanitizedJson.path, value => fail(s"read $value"))
+
+      pathOf[Int]("true") shouldBe "the top level"
+      pathOf[Map[String, Int]]("""{ "retries": true }""") shouldBe ".retries"
+      pathOf[Map[String, List[Int]]]("""{ "sizes": [1, 2, true] }""") shouldBe ".sizes[2]"
+      pathOf[Map[String, Map[String, Int]]]("""{ "limits": { "ann@example.com": true } }""") shouldBe ".limits.<key>"
+      pathOf[Map[String, List[Map[String, Int]]]]("""{ "ann@example.com": [{}, { "0193f2c1-7a4e-7c1b-9d53-2f6a8e41b7d0": true }] }""") shouldBe
+        ".<key>[1].0193f2c1-7a4e-7c1b-9d53-2f6a8e41b7d0"
     }
   }
 }

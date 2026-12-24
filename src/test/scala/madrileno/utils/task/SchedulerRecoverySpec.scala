@@ -216,14 +216,15 @@ class SchedulerRecoverySpec extends AsyncWordSpec with AsyncIOSpec with Matchers
         )
       schedulerLog.use { appender =>
         for {
-          now    <- Clock[IO].realTimeInstant
-          _      <- insertRow(rowFor(task.descriptor.taskName, "one", Json.obj("body" -> Json.fromString("reset-token")), now))
+          now <- Clock[IO].realTimeInstant
+          _   <-
+            insertRow(rowFor(task.descriptor.taskName, "one", Json.obj("body" -> Json.obj("ann@example.com" -> Json.fromString("reset-token"))), now))
           logged <- Scheduler(transactor, config).run(oneTimeTasks = List(task)).surround {
                       waitUntil(failures(appender).map(_.nonEmpty)) *> failures(appender)
                     }
         } yield {
-          logged.head should include(".body")
-          logged.mkString should not include "reset-token"
+          logged.head should include(".body.<key>")
+          logged.mkString should (not include "reset-token" and not include "ann@example.com")
         }
       }
     }

@@ -1,6 +1,6 @@
 package madrileno.utils.observability
 
-import io.circe.Json
+import io.circe.{CursorOp, DecodingFailure, Json}
 
 import java.time.Instant
 import scala.util.Try
@@ -18,9 +18,20 @@ object SanitizedJson {
       items => Json.fromValues(items.map(apply)),
       fields =>
         Json.fromFields(fields.toList.zipWithIndex.map { case ((key, value), index) =>
-          (if (fieldName.matches(key) || uuid.matches(key)) key else s"<key ${index + 1}>") -> apply(value)
+          (if (isSafeKey(key)) key else s"<key ${index + 1}>") -> apply(value)
         })
     )
+
+  def path(failure: DecodingFailure): String = {
+    val sanitized = failure.history.map {
+      case CursorOp.DownField(key) if !isSafeKey(key) => CursorOp.DownField("<key>")
+      case CursorOp.Field(key) if !isSafeKey(key)     => CursorOp.Field("<key>")
+      case op                                         => op
+    }
+    if (sanitized.isEmpty) "the top level" else CursorOp.opsToPath(sanitized)
+  }
+
+  private def isSafeKey(key: String): Boolean = fieldName.matches(key) || uuid.matches(key)
 
   private def isTimestamp(text: String): Boolean = Try(Instant.parse(text)).isSuccess
 }
