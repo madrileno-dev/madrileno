@@ -20,6 +20,7 @@
 
 import mainargs.{Flag, ParserForMethods, arg, main}
 
+import java.util.Locale
 import java.util.regex.Matcher
 
 object InitProject {
@@ -151,6 +152,14 @@ object InitProject {
         } else None
       }
       .toList
+
+    // Older Compose versions refuse upper case in the stack's name.
+    val composeFile = root / "docker-compose.yml"
+    if (os.exists(composeFile))
+      os.write.over(
+        composeFile,
+        """(?m)^name: .*$""".r.replaceAllIn(os.read(composeFile), line => Matcher.quoteReplacement(line.matched.toLowerCase(Locale.ROOT)))
+      )
 
     // 3. Rename the source directories.
     for {

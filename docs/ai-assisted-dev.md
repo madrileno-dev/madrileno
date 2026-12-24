@@ -115,6 +115,6 @@ The assistant never runs a watch loop, `sbt run`, or a bare `sbt` shell: all of 
 
 - `./scripts/app.scala start` compiles through the sbt client, applies pending migrations, runs the app in its own process and returns once `/v1/health-check` answers. When it fails, the message carries the last log lines, and no half-started app is left behind.
 - `./scripts/app.scala restart` after a code change or a `.env` change; `stop`, `status` and `logs` do what they say.
-- When `start` reports an app of this checkout that it did not start, that is usually your `~reStart` loop, which rebuilds on save. The assistant uses that app and leaves it alone, because only one of them can own the port. When the app belongs to another checkout, the assistant doesn't test against it and runs `./scripts/feature.scala setup` for a port of its own.
+- When `start` reports an app of this checkout that it did not start, that is usually your `~reStart` loop, which rebuilds on save. The assistant uses that app and leaves it alone, because only one of them can own the port. When the app belongs to another checkout, the assistant doesn't test against it: in a git worktree it runs `./scripts/feature.scala setup` for a port of its own, in your main checkout it tells you.
 
 `AGENTS.md` states the same rules, so the assistant follows them without being told.

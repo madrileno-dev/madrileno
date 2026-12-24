@@ -29,7 +29,7 @@ What it does, in order:
    - Drops blocks bracketed by `// scripts:auction-block-start` / `// scripts:auction-block-end` — auction-coupled fragments in test support that can't be deleted as whole files (today: two in `TestData.scala`, one in `TestApplicationLoader.scala`, one in `SchedulerAdminRouterSpec.scala`, one in `OutboxWiringSpec.scala`). The markers must occupy their own line — inline mentions in prose are ignored.
    - Drops `import madrileno.auction.*` lines and `with AuctionModule` lines from the loaders' `extends` chains.
    - Renames `madrileno.<X>` package references to `<package>.<X>`.
-   - Renames standalone `madrileno` to `<project-name>` (HOCON `app.name`, `OTEL_SERVICE_NAME`, `PG_DATABASE`, `MAILER_FROM_ADDRESS`, README/doc references, etc.).
+   - Renames standalone `madrileno` to `<project-name>` (HOCON `app.name`, `OTEL_SERVICE_NAME`, `PG_DATABASE`, `MAILER_FROM_ADDRESS`, README/doc references, etc.). The stack's name in `docker-compose.yml` gets it in lower case, which Compose requires.
    - **Skips `docs/mcp.md`** — that file documents the MCP system itself; its `madrileno_*` tool names, the upstream repo URL, and the upstream path examples are intentional and must not be renamed.
 5. **Renames the source directories** — `src/{main,test}/scala/madrileno/` → `src/{main,test}/scala/<package>/`.
 6. **Writes `.madrileno-ref`** with the upstream URL (derived from `git remote get-url origin`, falling back to the canonical madrileno URL) + the sha resolved at step 1. The MCP server reads this to anchor every tool call to a specific upstream commit. Commit it — your collaborators (and Claude) benefit from a shared pin.
@@ -186,7 +186,7 @@ All 7 checks passed (5 skipped). Happy hacking.
 
 With `docker compose --profile full up -d` the skipped lines of the three services become real HTTP checks.
 
-On failure, each failed check prints a one-line `Hint:` pointing at the command that fixes it (`cp .env.sample .env`, `docker compose up -d`, `./scripts/app.scala start`, etc.). Failures don't cascade — every independent check runs so you see the full picture in one shot, not iteratively. In a git worktree without a `.env` only the first three checks run, since the others would look at the main checkout's port and database.
+On failure, each failed check prints a one-line `Hint:` pointing at the command that fixes it (`cp .env.sample .env`, `docker compose up -d`, `./scripts/app.scala start`, etc.). Failures don't cascade — every independent check runs so you see the full picture in one shot, not iteratively. In a git worktree without a `.env`, the checks that need its settings are skipped, since they would look at the main checkout's port and database: own port, compose settings, Postgres, database owner and app.
 
 The checks:
 
@@ -374,7 +374,7 @@ Starts, stops and inspects the app as a process of its own, outside the sbt serv
 - `start` runs `sbt --client compile` (skip it with `--no-compile`) and `migrate` (skip it with `--no-migrate`), reads the runtime classpath that `compile` caches in `target/console-classpath`, finds `<package>.main.Main` among the compiled classes, and launches it on the script's own JDK with the JVM options `build.sbt` sets in `javaOptions` (copied in `scripts/app/Launch.scala`, so change both) and the variables from `.env` layered over the environment, the way `reStart` does. The process's console output goes to `target/app/app.out.log`; the application log is wherever logback writes it, `logs/` by default.
 - It then polls the health check once a second for `--timeout` seconds (default 60). Ready: exit 0 with the URL and pid. Died first: exit 1 with the last log lines. Still not answering at the deadline: the process is stopped and exit 1, so a failed `start` never leaves a half-started app behind.
 - The pid is kept in `target/app/app.pid`. `status`, `stop` and `restart` work from it; a stale file left by a process that is gone is removed and reported.
-- When something it did not start is on the port, `start` and `stop` exit 1 and leave it alone. `lsof` tells them which directory it runs in: an app of this checkout, usually a `~reStart` loop, is one to use; one of another checkout is named, with a pointer to `feature.scala setup`. Without an answer from `lsof` they say that it is not clear whose app it is.
+- When something it did not start is on the port, `start` and `stop` exit 1 and leave it alone. `lsof` tells them which directory it runs in: an app of this checkout, usually a `~reStart` loop, is one to use; one of another checkout is named, with the checkout that has to run `feature.scala setup`. Without an answer from `lsof` they say that it is not clear whose app it is.
 - The health probe is a plain HTTP/1.0 request on a socket it closes at once. A pooled keep-alive connection would make the app's graceful shutdown wait out `HTTP_SHUTDOWN_TIMEOUT`, and `stop` would take 30 seconds instead of 3.
 - `migrate` runs `<package>.main.MigrateMain` in the foreground with the same classpath and environment.
 - Before they compile, `start` and `migrate` look at the database in `.env` and create it when it is missing. They need to reach Postgres for that, and say so when they can't.
@@ -426,7 +426,7 @@ cd ../shop-invoices
 - It changes `PORT`, `BASE_URL` and `PG_DATABASE`, and leaves every other line as it is. `BASE_URL` keeps its host; one without a port stays, with a note.
 - The port is the first of ten in a row between 20000 and 29999 that no other checkout uses and nothing listens on. Where the search starts depends on the directory, so a checkout usually gets the same port again.
 - The database is named after the main checkout's and the branch, `shop_feat_invoices`, or after `--name`. When another checkout has that name already, a hash of the directory is added.
-- Running it again changes nothing, unless another checkout has taken the port or the database. A renamed branch keeps its database.
+- Running it again changes nothing, unless something else has taken the port or another checkout the database. A renamed branch keeps its database, and a clone doesn't need `--name` again. With a new `--name`, the old database stays on the server.
 - It doesn't create the database; `app.scala start` and `app.scala migrate` do. With a `PG_HOST` on another machine you create it yourself, and `setup` prints its name.
 - The main checkout needs no setup. It keeps the port and the database of `.env.sample`.
 

@@ -28,9 +28,10 @@ Use these skills instead of rebuilding the steps from existing modules:
 
 # Build, run, test
 
-* in a linked worktree (`.git` is a file), run `./scripts/feature.scala setup`
-  before you start the app or touch the database: it writes a `.env` with a
-  port and a database of its own. Elsewhere, only when `start` says so
+* in a linked git worktree (`git rev-parse --git-dir` prints a path under
+  `worktrees/`), run `./scripts/feature.scala setup` before you start the app or
+  touch the database: it writes a `.env` with a port and a database of its own.
+  Elsewhere, only when the user asks for it
 * compile and test with `sbt --client ...`, never a bare `sbt`. In the main
   checkout, prefer the Metals MCP tools when they are connected
   (`compile-module`, `test`; `import-build` after editing `build.sbt`,
@@ -43,9 +44,9 @@ Use these skills instead of rebuilding the steps from existing modules:
   applies pending migrations and returns once the health check answers, or
   exits 1 with the log tail; `restart` after a code or `.env` change; `stop`,
   `status`, `logs`, `migrate`. If the port belongs to another checkout, never
-  test against that app: run `setup`. If `start` reports an app of this checkout
-  that it did not start, a developer's `~reStart` loop owns the port: use that
-  app and leave it alone
+  test against that app: in a linked worktree run `setup`, elsewhere tell the
+  user. If `start` reports an app of this checkout that it did not start, a
+  developer's `~reStart` loop owns the port: use that app and leave it alone
 * when another branch was merged before yours: rebase, and if your migration's
   number is taken, `git mv` it to the next free one, stop the app and run
   `./scripts/app.scala migrate --reset`. Then run the tests again (doc

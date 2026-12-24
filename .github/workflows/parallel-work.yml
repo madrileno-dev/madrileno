@@ -57,12 +57,14 @@ jobs:
           git clone . "$DEST/shop"
           cd "$DEST/shop"
           ./scripts/init-project.scala Wine-Cellar
+          grep -qx "name: wine-cellar" docker-compose.yml || { echo "the compose name is not lower case"; exit 1; }
           git add -A
           git -c user.name=ci -c user.email=ci@example.com commit -qm "Wine-Cellar"
           sed -e "s/^PORT=.*/PORT=$APP_PORT/" -e "s/^PG_PORT=.*/PG_PORT=$STACK_PORT/" .env.sample > .env
           docker compose up -d --wait
           CHECKOUT_TEST_PG_PORT="$STACK_PORT" scala-cli test scripts/app.scala
           expect 0 "app ready" ./scripts/app.scala start
+          sbt --client shutdown
 
           git worktree add ../invoices -b feat/invoices
           cd ../invoices
@@ -96,5 +98,4 @@ jobs:
           expect 0 "Wine-Cellar_feat_invoices" ./scripts/feature.scala prune
           expect 0 "dropped Wine-Cellar_feat_invoices" ./scripts/feature.scala prune Wine-Cellar_feat_invoices
           databases | grep -qxF "Wine-Cellar"
-          ! databases | grep -qxF "Wine-Cellar_feat_invoices"
-          sbt --client shutdown
+          if databases | grep -qxF "Wine-Cellar_feat_invoices"; then echo "the database is still there"; exit 1; fi

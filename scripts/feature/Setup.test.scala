@@ -16,8 +16,9 @@ class SetupSuite extends munit.FunSuite {
     env: String = mainEnv,
     others: List[Settings] = List(base),
     owner: Int => PortOwner = _ => PortOwner.Nobody,
-    databaseTaken: String => Boolean = _ => false
-  ): Either[String, Setup.Result] = Setup.plan(checkout, name, env, base, others, owner, databaseTaken)
+    databaseTaken: String => Boolean = _ => false,
+    appRunning: Boolean = false
+  ): Either[String, Setup.Result] = Setup.plan(checkout, name, env, base, others, owner, databaseTaken, appRunning)
 
   private def planned(result: Either[String, Setup.Result]): Setup.Result = result.fold(reason => fail(reason), identity)
 
@@ -40,8 +41,20 @@ class SetupSuite extends munit.FunSuite {
     assertEquals(planned(plan(env = first.env)).env, first.env)
     val running = planned(plan(env = first.env, owner = port => if (port == first.port) PortOwner.Directory(inv) else PortOwner.Nobody))
     assertEquals(running.env, first.env)
-    val unplaced = planned(plan(env = first.env, owner = port => if (port == first.port) PortOwner.Unknown else PortOwner.Nobody))
-    assertEquals(unplaced.env, first.env)
+  }
+
+  test("a port with an unknown owner is kept only while this checkout's app is running") {
+    val first   = planned(plan())
+    val unknown = (port: Int) => if (port == first.port) PortOwner.Unknown else PortOwner.Nobody
+    assertNotEquals(planned(plan(env = first.env, owner = unknown)).port, first.port)
+    assertEquals(planned(plan(env = first.env, owner = unknown, appRunning = true)).env, first.env)
+  }
+
+  test("a clone that was set up needs no --name the second time, the main checkout stays as it is") {
+    val first = planned(plan(checkout = clone, name = Some("pay"), others = Nil))
+    assertEquals(planned(plan(checkout = clone, env = first.env, others = Nil)).env, first.env)
+    val ownDatabase = mainEnv.replace("PG_DATABASE=shop", "PG_DATABASE=mine")
+    assert(plan(checkout = clone, env = ownDatabase, others = Nil).left.exists(_.contains("--name")))
   }
 
   test("a second run keeps the database after the branch was renamed") {

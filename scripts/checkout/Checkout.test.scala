@@ -87,6 +87,17 @@ class CheckoutSuite extends munit.FunSuite {
     assertEquals(Checkout.at(main).others, List(inv))
   }
 
+  test("the advice on a shared port or database never moves the main checkout") {
+    val worktree = Checkout(os.root / "inv", linked = true, None, None, Nil)
+    List(worktree.portAdvice, worktree.databaseAdvice).foreach { advice =>
+      assert(advice.contains("`./scripts/feature.scala setup` gives this checkout"), advice)
+    }
+    val mainOrClone = worktree.copy(linked = false)
+    assert(mainOrClone.portAdvice.contains("the one of the two that is not your main checkout"), mainOrClone.portAdvice)
+    assert(mainOrClone.databaseAdvice.contains("setup --name <name>"), mainOrClone.databaseAdvice)
+    assert(mainOrClone.databaseAdvice.contains("claim --take-over"), mainOrClone.databaseAdvice)
+  }
+
   test("the root is the real path, so a checkout reached through a link is the same one") {
     val main = repo()
     val link = main / os.up / "link"

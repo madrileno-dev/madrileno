@@ -28,8 +28,13 @@ class DevDatabaseSuite extends munit.FunSuite {
     def drop(database: String): Either[String, Unit]        = Left("not used here")
   }
 
-  private def existing(comment: Option[String])                 = Memory(Map("shop_inv" -> comment))
-  private def on(server: Memory, settings: Settings = settings) = new DevDatabase(settings, server, me, Set(me, other))
+  private def existing(comment: Option[String]) = Memory(Map("shop_inv" -> comment))
+  private def on(
+    server: Memory,
+    settings: Settings = settings,
+    linked: Boolean = true
+  ) =
+    new DevDatabase(settings, server, Checkout(me, linked, None, None, Nil), Set(me, other))
 
   private val unowned = List(None, Some(Ownership.text(gone)), Some("made by the ops team"))
 
@@ -53,6 +58,11 @@ class DevDatabaseSuite extends munit.FunSuite {
     val Left(reason) = on(server).prepare(): @unchecked
     List("shop_inv", other.toString, "./scripts/feature.scala setup").foreach(part => assert(reason.contains(part), reason))
     assertEquals(server.calls.toList, Nil)
+  }
+
+  test("outside a linked worktree the refusal offers a clone its own database, or this checkout the take-over") {
+    val Left(reason) = on(existing(Some(Ownership.text(other))), linked = false).prepare(): @unchecked
+    List(other.toString, "setup --name <name>", "claim --take-over").foreach(part => assert(reason.contains(part), reason))
   }
 
   test("a remote host is left alone") {

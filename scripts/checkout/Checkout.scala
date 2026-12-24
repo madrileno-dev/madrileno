@@ -7,7 +7,20 @@ final case class Checkout(
   linked: Boolean,
   branch: Option[String],
   main: Option[os.Path],
-  others: List[os.Path])
+  others: List[os.Path]) {
+
+  private val setup = "`./scripts/feature.scala setup` gives this checkout a port and a database of its own"
+
+  def portAdvice: String =
+    if (linked) setup
+    else "run `./scripts/feature.scala setup` in the one of the two that is not your main checkout (with `--name <name>` if it is a clone)"
+
+  def databaseAdvice: String =
+    if (linked) setup
+    else
+      "a second clone gets one of its own with `./scripts/feature.scala setup --name <name>`; " +
+        "if this checkout is the one to keep it, `./scripts/app.scala claim --take-over`"
+}
 
 object Checkout {
   def at(root: os.Path): Checkout = {

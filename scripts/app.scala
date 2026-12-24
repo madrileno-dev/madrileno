@@ -83,7 +83,7 @@ object AppMain {
       case Verdict.Warn(message)   => System.err.println(s"warning: $message")
       case Verdict.Fine            => ()
     }
-    new RealSystem(here.root, env, Settings.of(here.root, sys.env), timeout.seconds, grace.seconds)
+    new RealSystem(here, env, Settings.of(here.root, sys.env), timeout.seconds, grace.seconds)
   }
 
   private def finish(result: Launcher.Result): Unit = {

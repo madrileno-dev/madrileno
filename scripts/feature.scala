@@ -5,10 +5,12 @@
 //> using toolkit default
 //> using dep com.lihaoyi::mainargs:0.7.8
 //> using dep org.postgresql:postgresql:42.7.15
+//> using file app/Processes.scala
 //> using file checkout
 //> using file feature
 //> using mainClass FeatureMain
 
+import app.{PidFile, Processes}
 import checkout.*
 import feature.*
 import mainargs.{arg, main, Leftover, ParserForMethods}
@@ -29,7 +31,8 @@ object FeatureMain {
     val defaults = if (os.isFile(sample)) DotEnv.parse(os.read(sample)) else Map.empty
     val base     = here.main.fold(Settings.from(defaults, defaults))(Settings.of(_))
     val server   = Settings.from(DotEnv.parse(text), defaults)
-    Setup.plan(here, name, text, base, Collisions.others(here).values.toList, PortOwner.of(_), ownedElsewhere(here, server)) match {
+    val running  = PidFile.read(here.root / "target" / "app" / "app.pid").exists(Processes.alive)
+    Setup.plan(here, name, text, base, Collisions.others(here).values.toList, PortOwner.of(_), ownedElsewhere(here, server), running) match {
       case Left(reason)  => finish(1, s"error: $reason")
       case Right(result) =>
         val changed = source != target || result.env != text
@@ -48,6 +51,7 @@ object FeatureMain {
 
   @main(doc = "List the databases whose checkout is gone, or drop the ones named.")
   def prune(@arg(doc = "databases to drop, from the list that prune prints without any") databases: Leftover[String]): Unit = {
+    databases.value.find(_.startsWith("-")).foreach(option => fail(s"unknown option $option: prune takes only the names of databases"))
     val here     = checkoutHere()
     val settings = Settings.of(here.root, sys.env)
     if (!settings.local) finish(1, s"error: PG_HOST is ${settings.pgHost}: prune only works on a database server on this machine")
@@ -58,7 +62,7 @@ object FeatureMain {
   }
 
   private def ownedElsewhere(here: Checkout, server: Settings)(database: String): Boolean =
-    new DevDatabase(server.copy(pgDatabase = Some(database)), new JdbcDatabaseServer(server), here.root, os.isDir(_)).owner() match {
+    new DevDatabase(server.copy(pgDatabase = Some(database)), new JdbcDatabaseServer(server), here, os.isDir(_)).owner() match {
       case Right(Some(Owner.Other(_))) => true
       case _                           => false
     }

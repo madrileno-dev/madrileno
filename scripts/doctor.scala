@@ -112,9 +112,6 @@ object Doctor {
     if (os.isFile(here.root / ".env")) Check(".env present", Outcome.Pass())
     else Check(".env present", Outcome.Fail(detail = "not found", hint = Checkout.missingEnv(here.linked)))
 
-  private def setupCommand(here: Checkout): String =
-    if (here.linked) "./scripts/feature.scala setup" else "./scripts/feature.scala setup --name <name>"
-
   private def checkCollisions(here: Checkout, settings: Settings): Check = {
     val name = "own port and database"
     Collisions.of(here, sys.env) match {
@@ -156,13 +153,13 @@ object Doctor {
     else if (settings.pgDatabase.isEmpty) Check(name, Outcome.Skip("no PG_DATABASE in .env"))
     else if (!postgresUp) Check(name, Outcome.Skip("postgres not reachable"))
     else
-      new DevDatabase(settings, new JdbcDatabaseServer(settings), here.root, os.isDir(_)).owner() match {
+      new DevDatabase(settings, new JdbcDatabaseServer(settings), here, os.isDir(_)).owner() match {
         case Left(reason)            => Check(name, Outcome.Fail(detail = reason, hint = "make the PG_ settings in .env match the running Postgres"))
         case Right(None)             => Check(name, Outcome.Pass(s"$database does not exist yet, ./scripts/app.scala start creates it"))
         case Right(Some(Owner.Mine)) => Check(name, Outcome.Pass(s"$database belongs to this checkout"))
         case Right(Some(Owner.Gone(dir)))  => Check(name, Outcome.Pass(s"$database belonged to $dir, which is gone"))
         case Right(Some(Owner.Other(dir))) =>
-          Check(name, Outcome.Fail(detail = s"$database belongs to the checkout in $dir", hint = setupCommand(here)))
+          Check(name, Outcome.Fail(detail = s"$database belongs to the checkout in $dir", hint = here.databaseAdvice))
         case Right(Some(Owner.Nobody | Owner.Foreign(_))) => Check(name, Outcome.Pass(s"$database has no owner on record"))
       }
   }
@@ -176,13 +173,7 @@ object Doctor {
     val hint = "./scripts/app.scala start (or ~reStart in an sbt shell to rebuild on save)"
     PortOwner.of(port) match {
       case PortOwner.Directory(dir) if dir != here.root =>
-        Check(
-          name,
-          Outcome.Fail(
-            detail = s"port $port belongs to an app in $dir",
-            hint = s"stop that app, or give this checkout a port of its own: ${setupCommand(here)}"
-          )
-        )
+        Check(name, Outcome.Fail(detail = s"port $port belongs to an app in $dir", hint = here.portAdvice))
       case PortOwner.Unknown =>
         val answer = checkHttp(name, url, hint)
         answer.outcome match {

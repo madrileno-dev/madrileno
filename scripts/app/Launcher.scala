@@ -1,12 +1,12 @@
 package app
 
-import checkout.PortOwner
+import checkout.{Checkout, PortOwner}
 
 object Launcher {
   final case class Result(exitCode: Int, message: String)
 
   trait System {
-    def root: os.Path
+    def checkout: Checkout
     def port: Int
     def environment: String
     def portOwner(): PortOwner
@@ -24,23 +24,20 @@ object Launcher {
     def url: String
   }
 
-  private def notStartedHere(sys: System): Result = {
-    val setup = "`./scripts/feature.scala setup`"
+  private def notStartedHere(sys: System): Result =
     Result(
       1,
       sys.portOwner() match {
-        case PortOwner.Directory(dir) if dir == sys.root =>
+        case PortOwner.Directory(dir) if dir == sys.checkout.root =>
           s"an app of this checkout is on port ${sys.port} but was not started by this launcher (a developer's `~reStart` loop?): " +
             "use it, or stop it yourself"
         case PortOwner.Directory(dir) =>
-          s"port ${sys.port} belongs to an app in $dir, not to this checkout, so do not test against it. " +
-            s"$setup gives this checkout a port and a database of its own"
+          s"port ${sys.port} belongs to an app in $dir, not to this checkout, so do not test against it: ${sys.checkout.portAdvice}"
         case _ =>
-          s"an app is on port ${sys.port}, but it is not clear which checkout it belongs to, so do not assume it is this one. " +
-            s"Stop it, or give this checkout a port of its own with $setup"
+          s"an app is on port ${sys.port}, but it is not clear which checkout it belongs to, so do not assume it is this one: " +
+            (if (sys.checkout.linked) sys.checkout.portAdvice else "find out what it is, or set another PORT in .env")
       }
     )
-  }
 
   def start(
     sys: System,

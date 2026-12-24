@@ -18,14 +18,16 @@ object Setup {
     base: Settings,
     others: List[Settings],
     owner: Int => PortOwner,
-    databaseTaken: String => Boolean
+    databaseTaken: String => Boolean,
+    appRunning: Boolean
   ): Either[String, Result] = {
     val before  = DotEnv.parse(env)
     val current = Settings.from(before, Map.empty)
     for {
-      slug     <- slugFor(checkout, explicitName)
       baseName <- base.pgDatabase.toRight("no PG_DATABASE in .env or .env.sample")
-      port     <- portFor(checkout.root, current.port, others.map(_.port), owner)
+      setUp = Ports.inRange(current.port) && current.pgDatabase.exists(_ != baseName)
+      slug <- slugFor(checkout, explicitName, setUp)
+      port <- portFor(checkout.root, current.port, others.map(_.port), owner, appRunning)
     } yield {
       def free(name: String) = !databaseTaken(name) && !others.exists(_.sameDatabase(current.copy(pgDatabase = Some(name))))
       val kept               = current.pgDatabase.filter(name => explicitName.isEmpty && name != baseName && free(name))
@@ -49,9 +51,13 @@ object Setup {
     }
   }
 
-  private def slugFor(checkout: Checkout, explicitName: Option[String]): Either[String, String] = {
+  private def slugFor(
+    checkout: Checkout,
+    explicitName: Option[String],
+    setUp: Boolean
+  ): Either[String, String] = {
     val pathHash = Names.hash(checkout.root.toString)
-    if (explicitName.isEmpty && !checkout.linked)
+    if (explicitName.isEmpty && !checkout.linked && !setUp)
       Left("this is not a linked worktree: pass --name <name> to give it a port and a database of its own. The main checkout does not need them")
     else
       Right(
@@ -66,14 +72,15 @@ object Setup {
     root: os.Path,
     current: Int,
     used: List[Int],
-    owner: Int => PortOwner
+    owner: Int => PortOwner,
+    appRunning: Boolean
   ): Either[String, Int] = {
     val ours = owner(current) match {
+      case PortOwner.Nobody         => true
       case PortOwner.Directory(dir) => dir == root
-      case _                        => true
+      case PortOwner.Unknown        => appRunning
     }
-    val inRange = current >= Ports.First && current <= Ports.Last
-    if (inRange && ours && !used.exists(port => Ports.blockOf(port) == Ports.blockOf(current))) Right(current)
+    if (Ports.inRange(current) && ours && !used.exists(port => Ports.blockOf(port) == Ports.blockOf(current))) Right(current)
     else Ports.block(root, used.toSet, owner).toRight(s"no ten free ports in a row between ${Ports.First} and ${Ports.Last}")
   }
 }

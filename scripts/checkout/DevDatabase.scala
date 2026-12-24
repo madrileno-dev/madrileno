@@ -3,7 +3,7 @@ package checkout
 final class DevDatabase(
   settings: Settings,
   server: DatabaseServer,
-  me: os.Path,
+  here: Checkout,
   exists: os.Path => Boolean) {
 
   def owner(): Either[String, Option[Owner]] =
@@ -16,7 +16,7 @@ final class DevDatabase(
         find(name).flatMap {
           case None                   => create(name)
           case Some(Owner.Other(dir)) =>
-            Left(s"database $name belongs to the checkout in $dir: run `./scripts/feature.scala setup`, which gives this checkout one of its own")
+            Left(s"database $name belongs to the checkout in $dir: ${here.databaseAdvice}")
           case Some(_) => Right(Nil)
         }
     )
@@ -38,7 +38,7 @@ final class DevDatabase(
     managed.flatMap { name =>
       def take(before: String): Either[String, String] =
         server
-          .comment(name, Ownership.text(me))
+          .comment(name, Ownership.text(here.root))
           .left
           .map(reason => s"could not record the owner of database $name: $reason")
           .map(_ => s"database $name now belongs to this checkout$before")
@@ -61,7 +61,7 @@ final class DevDatabase(
   private def find(name: String): Either[String, Option[Owner]] =
     server.state(name).map {
       case DatabaseState.Missing          => None
-      case DatabaseState.Present(comment) => Some(Ownership.of(comment, me, exists))
+      case DatabaseState.Present(comment) => Some(Ownership.of(comment, here.root, exists))
     }
 
   private def create(name: String): Either[String, List[String]] =
@@ -70,7 +70,7 @@ final class DevDatabase(
         val sql = s"CREATE DATABASE ${DatabaseServer.identifier(name)} OWNER ${DatabaseServer.identifier(settings.pgUser)}"
         Left(s"could not create database $name: $reason. As an administrator: $sql")
       case Right(()) =>
-        val unmarked = server.comment(name, Ownership.text(me)).left.toOption
+        val unmarked = server.comment(name, Ownership.text(here.root)).left.toOption
         Right(s"created database $name" :: unmarked.map(reason => s"warning: could not record its owner: $reason").toList)
     }
 }

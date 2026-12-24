@@ -56,7 +56,7 @@ Watch loops, `sbt run`, and a bare `sbt` shell never return, so a script, a CI s
 
 `start` compiles through the sbt client (a no-op well under a second when nothing changed), applies pending migrations (about a second when there are none), runs `Main` from the classpath that `compile` caches in `target/console-classpath`, and waits up to 60 seconds for the health check. It exits 1 with the last log lines when the app dies or never answers, and in the second case stops the half-started process, so a failed `start` leaves nothing running. The app reads `.env` at every start, unlike the sbt server, which caches it. The pid lives in `target/app/app.pid`; `--help` lists the options, [scripts.md](scripts.md#appscala) the details.
 
-`start` refuses when the port is taken by something it did not start, because only one app can bind it, and names the directory that app runs in. If it is this checkout, it is typically a `~reStart` loop in a terminal: use that app, or stop it where it was started. If it is another checkout, it runs other code: give this one a port of its own with `./scripts/feature.scala setup` ([parallel-work.md](parallel-work.md)).
+`start` refuses when the port is taken by something it did not start, because only one app can bind it, and names the directory that app runs in. If it is this checkout, it is typically a `~reStart` loop in a terminal: use that app, or stop it where it was started. If it is another checkout, it runs other code: run `./scripts/feature.scala setup` in the one of the two that is not your main checkout, which gives it a port of its own ([parallel-work.md](parallel-work.md)).
 
 The dev setup leaves three kinds of background processes. Each has its own stop command:
 

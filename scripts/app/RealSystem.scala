@@ -1,19 +1,20 @@
 package app
 
-import checkout.{DevDatabase, JdbcDatabaseServer, PortOwner, Settings}
+import checkout.{Checkout, DevDatabase, JdbcDatabaseServer, PortOwner, Settings}
 
 import java.lang.ProcessBuilder.Redirect
 import scala.concurrent.duration.*
 import scala.jdk.OptionConverters.*
 
 final class RealSystem(
-  val root: os.Path,
+  val checkout: Checkout,
   env: Map[String, String],
   settings: Settings,
   timeout: FiniteDuration,
   grace: FiniteDuration)
     extends Launcher.System {
-  private val database = new DevDatabase(settings, new JdbcDatabaseServer(settings), root, os.isDir(_))
+  private val root     = checkout.root
+  private val database = new DevDatabase(settings, new JdbcDatabaseServer(settings), checkout, os.isDir(_))
 
   private val stateDir  = root / "target" / "app"
   private val pidFile   = stateDir / "app.pid"

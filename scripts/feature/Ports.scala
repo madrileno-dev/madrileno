@@ -9,6 +9,8 @@ object Ports {
 
   private val Blocks = (Last - First + 1) / Size
 
+  def inRange(port: Int): Boolean = port >= First && port <= Last
+
   def blockOf(port: Int): Int = Math.floorDiv(port - First, Size)
 
   def block(

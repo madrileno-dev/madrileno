@@ -1,6 +1,6 @@
 package app
 
-import checkout.PortOwner
+import checkout.{Checkout, PortOwner}
 
 import scala.collection.mutable.ListBuffer
 import scala.concurrent.duration.*
@@ -17,9 +17,10 @@ class LauncherSuite extends munit.FunSuite {
     prepareResult: Either[String, List[String]] = Right(Nil),
     resettableResult: Either[String, Boolean] = Right(true),
     cleanResult: Either[String, Int] = Right(0),
-    val environment: String = "dev")
+    val environment: String = "dev",
+    linked: Boolean = true)
       extends Launcher.System {
-    val root                                    = os.root / "work" / "shop"
+    val checkout                                = Checkout(os.root / "work" / "shop", linked, None, None, Nil)
     val port                                    = 9000
     def portOwner(): PortOwner                  = owner
     def prepareDatabase()                       = prepareResult
@@ -63,10 +64,19 @@ class LauncherSuite extends munit.FunSuite {
     assert(!r.message.contains("use it"), r.message)
   }
 
-  test("start on an app nobody can place does not recommend it") {
-    val r = Launcher.start(Fake(AppState.Foreign, owner = PortOwner.Unknown), compileFirst = true)
-    assertEquals(r.exitCode, 1)
-    assert(r.message.contains("not clear which checkout") && !r.message.contains("use it"), r.message)
+  test("in the main checkout, another checkout's app does not make the main one move") {
+    val r = Launcher.start(Fake(AppState.Foreign, owner = elsewhere, linked = false), compileFirst = true)
+    assert(r.message.contains("/work/other") && r.message.contains("not your main checkout"), r.message)
+    assert(!r.message.contains("gives this checkout"), r.message)
+  }
+
+  test("start on an app nobody can place recommends neither using nor stopping it") {
+    List(true -> "./scripts/feature.scala setup", false -> "PORT in .env").foreach { (linked, advice) =>
+      val r = Launcher.start(Fake(AppState.Foreign, owner = PortOwner.Unknown, linked = linked), compileFirst = true)
+      assertEquals(r.exitCode, 1)
+      assert(r.message.contains("not clear which checkout") && r.message.contains(advice), r.message)
+      assert(!r.message.contains("use it") && !r.message.toLowerCase.contains("stop it"), r.message)
+    }
   }
 
   test("an app in a worktree inside this checkout is another checkout's") {
