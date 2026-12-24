@@ -12,7 +12,7 @@ import madrileno.auction.repositories.{AuctionImageRepository, AuctionRepository
 import madrileno.support.{TestData, TestGivens, TestObjectStoreRuntime, TestTransactor}
 import madrileno.user.domain.{User, UserId}
 import madrileno.user.repositories.UserRepository
-import madrileno.utils.db.transactor.{DB, DBInTransaction, NoOpenSession, Transactor}
+import madrileno.utils.db.transactor.{DB, DBInTransaction, NoOpenSession, NoOpenTransaction, Transactor}
 import madrileno.utils.imaging.{Height, ImageFormat, Width}
 import madrileno.utils.observability.TelemetryContext
 import madrileno.utils.storage.{ObjectStat, ObjectStore, PresignedPut, SignedUrlTtl, StorageKey}
@@ -566,24 +566,27 @@ class AuctionImageServiceCleanupSpec extends AsyncWordSpec with AsyncIOSpec with
       key: StorageKey,
       contentType: `Content-Type`,
       body: Stream[IO, Byte]
+    )(using NoOpenTransaction
     ): IO[Long] =
       log.update(_ :+ s"put:${key.render}") *> delegate.put(key, contentType, body)
     override def get(
       key: StorageKey,
       ttl: SignedUrlTtl,
       fileName: Option[String]
-    ): IO[ObjectStore.GetResult]                   = delegate.get(key, ttl, fileName)
-    override def delete(key: StorageKey): IO[Unit] =
+    )(using NoOpenTransaction
+    ): IO[ObjectStore.GetResult]                                            = delegate.get(key, ttl, fileName)
+    override def delete(key: StorageKey)(using NoOpenTransaction): IO[Unit] =
       log.update(_ :+ s"delete:${key.render}") *> (if (failDelete) IO.raiseError(new RuntimeException("storage down")) else delegate.delete(key))
     override def presignPut(
       key: StorageKey,
       ttl: SignedUrlTtl,
       contentType: `Content-Type`,
       contentLength: Long
+    )(using NoOpenTransaction
     ): IO[PresignedPut] =
       delegate.presignPut(key, ttl, contentType, contentLength)
-    override def head(key: StorageKey): IO[Option[ObjectStat]]       = delegate.head(key)
-    override def fetchBytes(key: StorageKey): IO[Option[ByteVector]] = delegate.fetchBytes(key)
+    override def head(key: StorageKey)(using NoOpenTransaction): IO[Option[ObjectStat]]       = delegate.head(key)
+    override def fetchBytes(key: StorageKey)(using NoOpenTransaction): IO[Option[ByteVector]] = delegate.fetchBytes(key)
   }
 
   private final class FailingTransactor(

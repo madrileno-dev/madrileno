@@ -3,6 +3,7 @@ package madrileno.utils.storage
 import cats.effect.IO
 import fs2.Stream
 import fs2.io.file.{Files, Path as FsPath}
+import madrileno.utils.db.transactor.NoOpenTransaction
 import org.http4s.Header
 import org.http4s.headers.`Content-Type`
 import scodec.bits.ByteVector
@@ -15,6 +16,7 @@ class DiskObjectStore(root: FsPath, maxFetchBytes: Long) extends ObjectStore {
     key: StorageKey,
     contentType: `Content-Type`,
     body: Stream[IO, Byte]
+  )(using NoOpenTransaction
   ): IO[Long] = {
     val target = pathFor(key)
     for {
@@ -29,6 +31,7 @@ class DiskObjectStore(root: FsPath, maxFetchBytes: Long) extends ObjectStore {
     key: StorageKey,
     ttl: SignedUrlTtl,
     fileName: Option[String]
+  )(using NoOpenTransaction
   ): IO[ObjectStore.GetResult] = {
     val _    = ttl
     val data = pathFor(key)
@@ -41,7 +44,7 @@ class DiskObjectStore(root: FsPath, maxFetchBytes: Long) extends ObjectStore {
     }
   }
 
-  override def delete(key: StorageKey): IO[Unit] =
+  override def delete(key: StorageKey)(using NoOpenTransaction): IO[Unit] =
     Files[IO].deleteIfExists(pathFor(key)) *> Files[IO].deleteIfExists(metaPathFor(key)).void
 
   override def presignPut(
@@ -49,12 +52,13 @@ class DiskObjectStore(root: FsPath, maxFetchBytes: Long) extends ObjectStore {
     ttl: SignedUrlTtl,
     contentType: `Content-Type`,
     contentLength: Long
+  )(using NoOpenTransaction
   ): IO[PresignedPut] = {
     val _ = (key, ttl, contentType, contentLength)
     IO.raiseError(new UnsupportedOperationException("presignPut requires an S3-compatible backend"))
   }
 
-  override def head(key: StorageKey): IO[Option[ObjectStat]] = {
+  override def head(key: StorageKey)(using NoOpenTransaction): IO[Option[ObjectStat]] = {
     val data = pathFor(key)
     val stat = for {
       dataExists <- Files[IO].exists(data)
@@ -67,7 +71,7 @@ class DiskObjectStore(root: FsPath, maxFetchBytes: Long) extends ObjectStore {
     stat.recover { case _: NoSuchFileException => None }
   }
 
-  override def fetchBytes(key: StorageKey): IO[Option[ByteVector]] =
+  override def fetchBytes(key: StorageKey)(using NoOpenTransaction): IO[Option[ByteVector]] =
     head(key).flatMap {
       case None       => IO.pure(None)
       case Some(stat) =>
