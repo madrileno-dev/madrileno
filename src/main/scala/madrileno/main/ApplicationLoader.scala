@@ -11,6 +11,7 @@ import madrileno.healthcheck.HealthCheckModule
 import madrileno.healthcheck.services.ReadinessConfig
 import madrileno.user.UserModule
 import madrileno.utils.cache.CacheRuntime
+import madrileno.utils.config.{AppConfig, Environment}
 import madrileno.utils.db.transactor.Transactor
 import madrileno.utils.events.bus.EventBusRuntime
 import madrileno.utils.events.outbox.{OutboxConfig, OutboxModule}
@@ -34,7 +35,6 @@ import pl.iterators.stir.server.Route
 import pl.iterators.stir.server.directives.{CredentialsHelper, RouteDirectives}
 import pureconfig.*
 import pureconfig.error.ConfigReaderException
-import pureconfig.generic.derivation.EnumConfigReader
 import pureconfig.module.ip4s.*
 import sttp.capabilities.fs2.Fs2Streams
 import sttp.client4.logging.{LogConfig, LogLevel, Logger, LoggingBackend}
@@ -53,15 +53,6 @@ final case class HttpConfig(
   shutdownTimeout: FiniteDuration)
     derives ConfigReader
 
-enum Environment derives EnumConfigReader {
-  case Dev, Test, Staging, Prod
-}
-
-final case class AppConfig(
-  name: String,
-  environment: Environment,
-  version: String)
-    derives ConfigReader
 final case class AdminConfig(
   user: String,
   password: String,

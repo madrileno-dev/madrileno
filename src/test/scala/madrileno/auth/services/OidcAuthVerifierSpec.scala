@@ -4,7 +4,6 @@ import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.{IO, Ref}
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
-import madrileno.auth.OidcProviderConfig
 import madrileno.auth.domain.{ExternalAuthToken, Provider}
 import madrileno.support.TestCacheRuntime
 import org.scalatest.matchers.should.Matchers

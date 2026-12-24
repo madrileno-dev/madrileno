@@ -3,6 +3,7 @@ package madrileno.main
 import cats.effect.IO
 import madrileno.auth.DevAuthConfig
 import madrileno.auth.services.JwtService
+import madrileno.utils.config.Environment
 import madrileno.utils.observability.Fingerprinter
 import madrileno.utils.storage.{ObjectStorageBackend, StorageConfig}
 import pureconfig.*

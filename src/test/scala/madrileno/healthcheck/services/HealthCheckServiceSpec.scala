@@ -7,8 +7,8 @@ import fs2.Stream
 import io.opentelemetry.api.OpenTelemetry
 import madrileno.healthcheck.repositories.HealthCheckRepository
 import madrileno.healthcheck.routers.dto.DepStatus
-import madrileno.main.{AppConfig, Environment}
 import madrileno.support.TestTransactor
+import madrileno.utils.config.{AppConfig, Environment}
 import madrileno.utils.db.transactor.{DB, DBInTransaction, Transactor}
 import madrileno.utils.observability.TelemetryContext
 import org.scalatest.matchers.should.Matchers
