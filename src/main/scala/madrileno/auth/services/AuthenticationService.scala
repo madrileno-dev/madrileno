@@ -7,6 +7,7 @@ import com.comcast.ip4s.IpAddress
 import madrileno.auth.domain.*
 import madrileno.auth.emails.WelcomeEmailTemplate
 import madrileno.auth.repositories.*
+import madrileno.auth.services.JwtService.given
 import madrileno.user.domain.*
 import madrileno.user.repositories.*
 import madrileno.utils.crypto.{IdGenerator, RandomSecret}
@@ -137,7 +138,7 @@ class AuthenticationService(
                 AuthenticationResult.Authenticated.apply
               ).flatMap { result =>
                 val consumed = result match {
-                  case AuthenticationResult.Authenticated(_, issued) => secret.sealSuccessor(issued.secret).map(refreshToken.rotatedTo(_, now))
+                  case AuthenticationResult.Authenticated(_, issued) => SuccessorSeal.seal(secret, issued.secret).map(refreshToken.rotatedTo(_, now))
                   case _                                             => IO.pure(refreshToken.usedAt(now))
                 }
                 consumed.flatMap(refreshTokenRepository.update).as(result)
@@ -254,7 +255,8 @@ class AuthenticationService(
 
     (for {
       successorSecret <-
-        IO.pure(used.successor.flatMap(presented.openSuccessor)).valueOrF[AuthenticationResult](revokeAsReplay("carries no successor to redeliver"))
+        IO.pure(used.successor.flatMap(SuccessorSeal.open(presented, _)))
+          .valueOrF[AuthenticationResult](revokeAsReplay("carries no successor to redeliver"))
       successor <- refreshTokenRepository
                      .findBySecretHash(successorSecret.hash)
                      .valueOrF(revokeAsReplay("its successor is gone"))

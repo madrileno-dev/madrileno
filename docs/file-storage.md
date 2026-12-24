@@ -46,12 +46,12 @@ The HOCON default is `s3`, so a deployment that sets only the `S3_*` variables b
 
 ```scala
 trait ObjectStore {
-  def put(key: StorageKey, contentType: `Content-Type`, body: Stream[IO, Byte]): IO[Long]
-  def get(key: StorageKey, ttl: SignedUrlTtl, fileName: Option[String]): IO[ObjectStore.GetResult]
-  def delete(key: StorageKey): IO[Unit]
-  def presignPut(key: StorageKey, ttl: SignedUrlTtl, contentType: `Content-Type`, contentLength: Long): IO[PresignedPut]
-  def head(key: StorageKey): IO[Option[ObjectStat]]
-  def fetchBytes(key: StorageKey): IO[Option[ByteVector]]
+  def put(key: StorageKey, contentType: `Content-Type`, body: Stream[IO, Byte])(using NoOpenTransaction): IO[Long]
+  def get(key: StorageKey, ttl: SignedUrlTtl, fileName: Option[String])(using NoOpenTransaction): IO[ObjectStore.GetResult]
+  def delete(key: StorageKey)(using NoOpenTransaction): IO[Unit]
+  def presignPut(key: StorageKey, ttl: SignedUrlTtl, contentType: `Content-Type`, contentLength: Long)(using NoOpenTransaction): IO[PresignedPut]
+  def head(key: StorageKey)(using NoOpenTransaction): IO[Option[ObjectStat]]
+  def fetchBytes(key: StorageKey)(using NoOpenTransaction): IO[Option[ByteVector]]
 }
 
 object ObjectStore {
@@ -68,6 +68,7 @@ final case class PresignedPut(url: Uri, signedHeaders: Headers)
 
 A few decisions worth flagging:
 
+- **Storage calls don't compile inside a transaction.** They don't roll back with it, and it would keep its row locks and its connection until storage answers. `NoOpenTransaction` is there whenever no transaction is open, so callers never pass it. A helper that returns a plain `IO`, or that takes a `NoOpenTransaction` itself, hides the call from the compiler. Upload before the transaction and delete after it, as `AuctionImageService` does. Where the transaction isn't yours to leave, as in an outbox handler, schedule a task with `scheduleTransactionally`.
 - **`get` returns an ADT, not `Response[IO]`.** Each backend picks the access mode that fits. `S3ObjectStore` returns `Redirected` (a presigned URL — the client downloads from S3 directly, the API never proxies bytes). `DiskObjectStore` returns `Streamed` (we have the bytes locally; cheaper than redirecting to ourselves). The router maps either result to an http4s response.
 - **`fileName` is per-fetch, not stored on the object.** S3 bakes it into the presign via `responseContentDisposition`; disk passes it through to the router which sets the header. That's why the storage layer doesn't persist filenames — the *caller* knows what to name the download (e.g. the auction's `auction_image.file_name` column).
 - **`put` returns the actual byte count.** Disk streams via `Files[IO].writeAll` and reads `Files.size` after the write. S3 buffers via `body.compile.to(ByteVector)` because `S3.putObject` requires a known `Content-Length`; the buffer is bounded by `http.max-request-size` (10 MiB default). For larger streamed uploads, swap to `S3TransferManager` (multipart) — out of scope for the template.

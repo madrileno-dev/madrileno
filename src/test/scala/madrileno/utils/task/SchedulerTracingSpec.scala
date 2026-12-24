@@ -66,7 +66,7 @@ class SchedulerTracingSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
                     val scheduler = Scheduler(tx, config)(using Clock[IO], recorder.context)
                     scheduler.run(oneTimeTasks = List(task)).use { _ =>
                       for {
-                        _       <- scheduler.client.schedule(task.instance("beat-1", ()))
+                        _       <- tx.inSession(scheduler.client.schedule(task.instance("beat-1", ())))
                         execute <- awaitSpan(recorder, "scheduler.execute test-heartbeat")
                         spans   <- recorder.spans
                       } yield (execute, spans)
@@ -91,7 +91,7 @@ class SchedulerTracingSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
                     val scheduler = Scheduler(tx, config)(using Clock[IO], recorder.context)
                     scheduler.run(oneTimeTasks = List(task)).use { _ =>
                       for {
-                        _       <- recorder.context.tracer.span("request").use(_ => scheduler.client.schedule(task.instance("link-1", ())))
+                        _ <- recorder.context.tracer.span("request").use(_ => tx.inSession(scheduler.client.schedule(task.instance("link-1", ()))))
                         request <- awaitSpan(recorder, "request")
                         execute <- awaitSpan(recorder, "scheduler.execute test-link")
                       } yield (request, execute)

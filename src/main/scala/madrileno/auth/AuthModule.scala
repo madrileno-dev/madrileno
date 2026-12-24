@@ -3,12 +3,12 @@ package madrileno.auth
 import cats.effect.IO
 import cats.effect.std.SecureRandom
 import com.softwaremill.macwire.*
-import madrileno.auth.domain.{AuthContext, Provider}
+import madrileno.auth.domain.Provider
 import madrileno.auth.emails.WelcomeEmailTemplate
 import madrileno.auth.repositories.*
 import madrileno.auth.routers.{AuthRouter, UserAuthenticator}
 import madrileno.auth.services.*
-import madrileno.user.domain.UserAccountDeleted
+import madrileno.user.domain.{AuthContext, UserAccountDeleted}
 import madrileno.user.repositories.UserRepository
 import madrileno.utils.cache.CacheRuntime
 import madrileno.utils.db.transactor.Transactor
@@ -97,12 +97,6 @@ object AuthModule {
 final case class FirebaseConfig(projectId: Option[String]) derives ConfigReader
 
 final case class DevAuthConfig(enabled: Boolean) derives ConfigReader
-
-final case class OidcProviderConfig(
-  issuer: String,
-  audience: String,
-  jwksUri: Option[String])
-    derives ConfigReader
 
 final case class OidcPrimaryConfig(
   name: String,

@@ -42,7 +42,7 @@ trait AuctionModule
 
 Three things to notice:
 
-- **`override abstract`.** Each provider method calls `super.<thing>` and concatenates the module's own contribution. The whole mixin chain in `ApplicationLoader` ends in the `Application…Provider` umbrella trait, which supplies the empty default. You can read every module's body without reading the others.
+- **`override abstract`.** Each provider method calls `super.<thing>` and concatenates the module's own contribution. Without the call, everything the modules mixed in earlier contribute is dropped, and it still compiles, so `ProviderContributionsSpec` fails on it. The whole mixin chain in `ApplicationLoader` ends in the `Application…Provider` umbrella trait, which supplies the empty default. You can read every module's body without reading the others.
 - **Dependencies are abstract `val`s, not constructor parameters.** This is what makes the trait composable: `ApplicationLoader`'s constructor receives the runtimes once and the `val`s land in scope for every module that mixes in.
 - **Internal wiring uses macwire** for non-trivial constructors and plain `new` for the rest. Either is fine; macwire saves typing when there are five-plus constructor params, plain `new` reads better when there are two.
 

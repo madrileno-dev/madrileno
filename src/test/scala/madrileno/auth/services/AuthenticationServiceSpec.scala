@@ -9,6 +9,7 @@ import ch.qos.logback.core.read.ListAppender
 import io.opentelemetry.api.OpenTelemetry
 import madrileno.auth.domain.*
 import madrileno.auth.repositories.*
+import madrileno.auth.services.JwtService.given
 import madrileno.support.{FakeAuthVerifier, TestData, TestGivens, TestMailpit, TestTransactor}
 import madrileno.user.domain.*
 import madrileno.user.repositories.UserRepository

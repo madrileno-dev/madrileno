@@ -96,10 +96,10 @@ class SchedulerIntegrationSpec extends AsyncWordSpec with AsyncIOSpec with Match
             )
             .use { _ =>
               for {
-                _   <- client.schedule(onceTask.instance("exec-once", ()))
-                _   <- client.schedule(retryTask.instance("exec-retry", ()))
+                _   <- transactor.inSession(client.schedule(onceTask.instance("exec-once", ())))
+                _   <- transactor.inSession(client.schedule(retryTask.instance("exec-retry", ())))
                 now <- Clock[IO].realTimeInstant
-                _   <- client.schedule(customTask.instance("exec-custom", "initial", now))
+                _   <- transactor.inSession(client.schedule(customTask.instance("exec-custom", "initial", now)))
                 _   <- transactor.inTransaction(client.scheduleTransactionally(txTask.instance("exec-tx", ())))
 
                 onceResult      <- waitFor(onceCounter, 1)

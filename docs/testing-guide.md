@@ -2,7 +2,7 @@
 
 ## Philosophy
 
-- **Test behavior, not implementation.** Services in this codebase are mostly orchestration — they call repositories, check conditions, combine results. The interesting bugs live at the boundaries (JWT not expiring, filters deleting too many tokens, `send` vs `sendTransactionally`). Tests should catch those, not verify "we called save after create."
+- **Test behavior, not implementation.** Services in this codebase are mostly orchestration — they call repositories, check conditions, combine results. The interesting bugs live at the boundaries (JWT not expiring, filters deleting too many tokens). Tests should catch those, not verify "we called save after create."
 - **Real infrastructure where it buys confidence.** Real DB via Testcontainers, real SMTP via Mailpit, real HTTP through the full route stack. Fakes only at unstable or expensive external boundaries (Firebase).
 - **Fast feedback despite real infrastructure.** Transaction rollback per test eliminates cleanup and keeps DB tests fast. One Postgres server serves the whole test run and each suite gets its own database on it.
 - **Tests are documentation.** Baklava route tests generate OpenAPI specs and oRPC contracts. Every tested endpoint automatically appears in the API documentation.
@@ -71,7 +71,7 @@ For services that need SMTP (e.g., `AuthenticationServiceSpec`), also mix in `Te
 
 **`withRollback { ... }`** — wraps the test in a transaction that always rolls back. Zero cleanup, no cross-test pollution. The block receives an implicit `Session[IO]` and `Transaction[IO]`, so repository methods typed as `DBInTransaction` work directly. Use this for most tests.
 
-**`withSession { ... }`** — runs without automatic rollback. Required when the code under test opens its own transactions (e.g., scheduler pick-up, `mailer.sendTransactionally`). These tests must clean up after themselves.
+**`withSession { ... }`** — runs without automatic rollback: each statement commits on its own. Use it for rows that another session has to see. Call code that opens its own sessions or transactions without a wrapper. These tests must clean up after themselves.
 
 The no-rollback mode is not an escape hatch. It's a first-class testing pattern because several real bugs lived at the transaction boundary — code that appeared correct inside a single transaction but failed across session boundaries.
 
@@ -244,20 +244,34 @@ Delivery timing (`at`/`in` parameters) is a scheduler concern, not SMTP. Test de
 
 Specs in `madrileno.sourcechecks` read the project's own Scala files instead of running its code. `ProjectSources` parses `src/main/scala` and `src/test/scala` with scalameta once per test run, and every source check reads the same parsed trees. A file that doesn't parse fails the checks, with its line.
 
-`sbt test` only re-runs suites whose own classes or dependencies changed, and an edited repository isn't a dependency of a source check. So the build generates `SourcesDigest`, a hash of every Scala source and migration, `AGENTS.md`, the skills and the docs, and `ProjectSources` and `AgentInstructions` depend on it. Any edit to a source changes the digest, and `sbt test` re-runs the source checks with the suites the edit touches.
+`sbt test` only re-runs suites whose own classes or dependencies changed, and an edited repository isn't a dependency of a source check. So the build generates `SourcesDigest`, a hash of every file the checks read, and they depend on it. Any edit to one changes the digest, and `sbt test` re-runs the source checks with the suites the edit touches.
 
 | Spec | Fails on |
 |---|---|
+| `WallClockSpec` | `Instant.now()`, `System.currentTimeMillis` or another read of the system clock under `src/main/scala`; read a `Clock[IO]` instead, so tests can set the time |
+| `EventSamplesSpec` | an outbox event without a stored sample, or whose class can't read it (see [outbox.md](outbox.md#versioning-an-event)) |
 | `HandWrittenSqlSpec` | a table or column written as text in a `sql"…"` string under `src/main/scala` (see [database.md](database.md#hand-written-sql)) |
+| `ProviderContributionsSpec` | a module's `route`, `recurringTasks`, `lifecycles` or other provider member that doesn't call the same member of `super`, which drops what the modules mixed in earlier contribute (see [module-anatomy.md](module-anatomy.md)) |
 | `QualifiedNamesSpec` | a name written out from its top-level package, like `java.time.Instant.now()`, in main or test sources |
+| `ModuleBoundariesSpec` | a module importing from `main`, `utils` importing from a module or from `main`, a layer importing from the package of its own module trait |
+| `DomainPuritySpec` | a `domain` package importing effects (`cats.effect`, `fs2`), JSON codecs, HTTP or database types, another layer, or a `utils` type that works with any of these; values are fine wherever they come from |
 | `AgentInstructionsSpec` | a skill whose name isn't its folder or lacks the `backend-` prefix, a doc a skill names that doesn't exist, `AGENTS.md` and `.agents/skills/` listing different skills, a missing `.claude/skills` link (see [ai-assisted-dev.md](ai-assisted-dev.md#skills)) |
+| `TableColumnsSpec` | a `Table` object that differs from the migrated schema in a column, its type, its nullability or the values a `CHECK` lists |
+
+One source check is a task instead of a spec: `Test/verifyContract` compares the routers with the OpenAPI spec that Baklava writes after the tests, so it runs after `testFull` (see [http.md](http.md#openapi-and-swagger-ui)).
 
 `QualifiedNamesSpec` counts a name written from a top-level package down to a class or object. The top-level packages are `java`, `javax`, `scala`, the project's own and the first segment of every top-level import. It leaves alone:
 
 - a name qualified by an imported package (`mutable.ListBuffer` after `import scala.collection.mutable`), and a package path that reaches no class (`fs2.text.utf8.decode`)
 - a name whose short form is already taken: by Scala (`java.lang.Long`, `java.util.Map`), by the file's own definitions (`JsonProtocol` aliases `io.circe.Encoder` as `Encoder`), or by an import of a different class with the same name
 
-Each check keeps an `exemptions` list at the top of its spec. `Exemption("<path from the project root>", "<member>", "<reason>")` covers every finding in that member, and the spec fails when an exemption no longer covers anything. The member is the class or object and its outermost `def` or `val`, like `SchedulerRepository.reschedule`, exactly as the failure prints it.
+`ModuleBoundariesSpec` reads imports, which `QualifiedNamesSpec` makes the only way to name something from another package. A type that is only inferred, never named, passes unseen. The platform may name one module type, `AuthContext`: the route providers pass it to every authenticated route, and it stays in a module because its fields are `user` types and each project adds its own. `platformContracts` in the spec lists it.
+
+`DomainPuritySpec` reads imports too. A `utils` type counts as a service when its definition mentions effects, HTTP or the database, like `ObjectStore`, and as a value otherwise, like `StorageKey` in the same file; what a type's companion object mentions doesn't count. In a file with a wildcard import like `skunk.*`, every type counts as a service but a case class, an enum or an opaque type. A type that only wraps a service passes. circe's `Json` is a value, and an event may derive `EventCodec`.
+
+Each check keeps an `exemptions` list at the top of its spec. `Exemption("<path from the project root>", "<member>", "<reason>")` covers every finding in that member, and the spec fails when an exemption no longer covers anything. The member is the class or object and its outermost `def` or `val`, like `SchedulerRepository.reschedule`, exactly as the failure prints it; for an import at the top of a file it is `imports`.
+
+`TableColumnsSpec` loads the `Table` objects and asks the migrated test database. Its exemptions map the name that the failure prints to the reason.
 
 ## Shared Test Infrastructure
 
@@ -292,7 +306,7 @@ Tests generate API documentation in three formats under `target/baklava/`:
 - `orpc/` — TypeScript oRPC contracts (npm-package-ready)
 - `views/client/` — all three again without the `/admin/*` routes, for the clients to vendor
 
-Generated by the `BaklavaSbtPlugin` configured in `build.sbt` on every test run: `sbt test` and `testOnly` refresh the suites that ran and keep the rest (Baklava keeps a per-suite store under `target/baklava/store/`), `sbt testFull` rebuilds everything from scratch (see [Running Tests](#running-tests) below).
+The `BaklavaSbtPlugin` configured in `build.sbt` generates them on every test run (see [dev-workflow.md](dev-workflow.md)).
 
 ## Adding New Tests
 
@@ -318,7 +332,7 @@ sbt "testOnly madrileno.sourcechecks.*"  # source checks
 sbt coverageAll                       # full run under coverage instrumentation + HTML report
 ```
 
-Use `testFull` when every suite must actually run (CI, coverage, a fresh checkout). Under sbt 2, `test` is incremental (testQuick-like) and caches its results in a global store (`~/.cache/sbt`); on a warm cache it can skip suites — or all of them — and still report success. The OpenAPI spec does not shrink with it: each run merges the suites that ran into a persistent store and regenerates from the whole store, so `test` and `testOnly <pattern>` leave the contract complete. The one case `test` cannot fix is an empty store — a fresh checkout with a warm cache, or right after `baklavaClean` — where it may run nothing; run `testFull` once then.
+Use `testFull` when every suite must actually run (CI, coverage, a fresh checkout). Under sbt 2, `test` is incremental (testQuick-like) and caches its results in a global store (`~/.cache/sbt`); on a warm cache it can skip suites, or all of them, and still report success. What that means for the generated contract is in [dev-workflow.md](dev-workflow.md).
 
 ### Tests run in a JVM of their own
 

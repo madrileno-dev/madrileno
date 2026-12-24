@@ -1,12 +1,18 @@
 package madrileno.auth.services
 
 import cats.effect.IO
-import madrileno.auth.OidcProviderConfig
 import madrileno.auth.domain.Provider
 import madrileno.utils.cache.CacheRuntime
+import pureconfig.ConfigReader
 import sttp.capabilities.fs2.Fs2Streams
 import sttp.client4.WebSocketStreamBackend
 import sttp.model.Uri
+
+final case class OidcProviderConfig(
+  issuer: String,
+  audience: String,
+  jwksUri: Option[String])
+    derives ConfigReader
 
 object OidcAuthVerifier {
   def apply(

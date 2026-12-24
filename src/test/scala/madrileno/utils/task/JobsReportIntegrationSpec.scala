@@ -53,7 +53,7 @@ class JobsReportIntegrationSpec extends AsyncWordSpec with AsyncIOSpec with Matc
       val mail      = Task.oneTime(TaskDescriptor[Unit]("late-mail"))(_ => IO.unit)
       for {
         now   <- Clock[IO].realTimeInstant
-        _     <- scheduler.client.schedule(mail.instance("m-1", (), at = Some(now.minusSeconds(3600))))
+        _     <- transactor.inSession(scheduler.client.schedule(mail.instance("m-1", (), at = Some(now.minusSeconds(3600)))))
         built <- report(scheduler, oneTime = List(mail))
       } yield {
         built.overdue.map(job => job.task -> job.health) shouldBe List("late-mail/m-1" -> JobHealth.Overdue)
@@ -66,7 +66,7 @@ class JobsReportIntegrationSpec extends AsyncWordSpec with AsyncIOSpec with Matc
       val hanging   = Task.oneTime(TaskDescriptor[Unit]("hanging-import"))(_ => IO.never)
       val observed  = Scheduler(transactor, config)
       for {
-        _ <- scheduler.client.schedule(hanging.instance("i-1", ()))
+        _ <- transactor.inSession(scheduler.client.schedule(hanging.instance("i-1", ())))
         _ <- scheduler.run(oneTimeTasks = List(hanging)).surround {
                eventually(report(observed, oneTime = List(hanging)))(hangingIs(JobHealth.Healthy))
              }

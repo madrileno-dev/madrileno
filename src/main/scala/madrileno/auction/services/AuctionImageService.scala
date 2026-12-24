@@ -15,8 +15,8 @@ import madrileno.utils.json.JsonProtocol.given
 import madrileno.utils.observability.{LoggingSupport, TelemetryContext}
 import madrileno.utils.storage.{ObjectStat, ObjectStore, PresignedPut, SignedUrlTtl, StorageKey}
 import madrileno.utils.task.{OneTimeTask, SchedulerClient, Task, TaskDescriptor}
-import org.http4s.MediaType
 import org.http4s.headers.`Content-Type`
+import org.http4s.{Header, MediaType}
 import pl.iterators.sealedmonad.syntax.*
 import scodec.bits.ByteVector
 
@@ -128,6 +128,8 @@ class AuctionImageService(
     case ImageFormat.Gif  => `Content-Type`(MediaType.image.gif)
   }
 
+  private def contentTypeOf(header: `Content-Type`): ContentType = ContentType(Header[`Content-Type`].value(header))
+
   def listImages(auctionId: AuctionId): IO[List[AuctionImage]] =
     transactor.inSession(auctionImageRepository.listByAuction(auctionId))
 
@@ -204,7 +206,7 @@ class AuctionImageService(
                   auctionId = auctionId,
                   storageKey = key,
                   fileName = fileName,
-                  contentType = contentType,
+                  contentType = contentTypeOf(contentType),
                   sizeBytes = SizeBytes(actualSize),
                   position = ImagePosition(pos),
                   uploadedAt = now
@@ -356,7 +358,7 @@ class AuctionImageService(
                   auctionId = auctionId,
                   storageKey = key,
                   fileName = fileName,
-                  contentType = stat.contentType,
+                  contentType = contentTypeOf(stat.contentType),
                   sizeBytes = SizeBytes(stat.sizeBytes),
                   position = ImagePosition(pos),
                   uploadedAt = now

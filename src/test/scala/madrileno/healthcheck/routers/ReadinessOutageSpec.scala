@@ -3,9 +3,9 @@ package madrileno.healthcheck.routers
 import cats.effect.{Deferred, IO, Resource}
 import cats.syntax.all.*
 import io.circe.Json
-import madrileno.auth.domain.AuthContext
 import madrileno.healthcheck.services.{PostgresProbe, ReadinessConfig}
 import madrileno.support.{BaseRouteSpec, DedicatedPostgres, TestApplicationLoader, TestData}
+import madrileno.user.domain.AuthContext
 import madrileno.utils.db.transactor.PgConfig
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.headers.Authorization

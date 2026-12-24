@@ -1,7 +1,7 @@
 package madrileno.utils.http
 
 import cats.effect.IO
-import madrileno.auth.domain.AuthContext
+import madrileno.user.domain.AuthContext
 import org.http4s.server.websocket.WebSocketBuilder2
 import pl.iterators.stir.server.directives.RouteDirectives
 import pl.iterators.stir.server.{Directives, Route, RouteConcatenation}

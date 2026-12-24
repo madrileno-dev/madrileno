@@ -80,7 +80,9 @@ final case class AuthContext(
 
 It's the JWT payload, minted at login and decoded on every authenticated request. The default fields are deliberately small — just enough for routes to know who's calling without another DB lookup.
 
-Add fields when your routes consistently need them. Tenant id, role, account-tier, feature-flag bundle — anything you'd otherwise have to look up on every request — fits well here. Update the case class, the `AuthenticationService` mint sites, and `AuthContext.given Encoder/Decoder` (kebs derives them). Existing routes need no changes; they just have more on the `auth` parameter.
+Add fields when your routes consistently need them. Tenant id, role, account-tier, feature-flag bundle — anything you'd otherwise have to look up on every request — fits well here. Update the case class and its `apply(user)`, and the `AuthenticationService` mint sites if the new field doesn't come from `User`. The JWT codec on `JwtService` and the feature-flag attributes are derived, so they pick the field up. Existing routes need no changes; they just have more on the `auth` parameter.
+
+`AuthContext` lives in `user.domain`: it describes the calling user, and `auth` only produces it. So `auth` depends on `user` and never the other way round.
 
 Two caveats. First, every field added grows every JWT — fine for stable identity-shaped data, wasteful for things that churn (last-seen-at, online-status). Second, the JWT is signed but not encrypted; don't put anything there you wouldn't be comfortable putting in a base64-encoded string the client can decode. For data that changes often or shouldn't be visible to the client, do a per-request DB lookup instead.
 

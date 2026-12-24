@@ -72,7 +72,7 @@ The handler runs *inside* the delivery transaction, after the ledger row is lock
 
 Rules that follow from the handler running in a transaction:
 
-- **Keep effects in the ambient session.** Repository calls, `mailer.sendTransactionally`, `schedulerClient.scheduleTransactionally` — all of these commit or roll back with the delivery and are therefore effectively exactly-once. A direct side effect (an HTTP call, a raw `IO`) executes on *every attempt*, including attempts that later roll back — that is plain at-least-once, and it's on you to make it idempotent.
+- **Keep effects in the ambient session.** Repository calls, `mailer.sendTransactionally`, `schedulerClient.scheduleTransactionally` — all of these commit or roll back with the delivery and are therefore effectively exactly-once. A direct side effect (an HTTP call, a raw `IO`) executes on *every attempt*, including attempts that later roll back — that is plain at-least-once, and it's on you to make it idempotent. [Storage](file-storage.md) calls don't compile in a handler: schedule a task that makes them, with `scheduleTransactionally`.
 - **The live bus is the one sanctioned exception.** Publishing to the [event bus](event-bus.md) from a handler (as `AuctionAccountCleanupService` does after cancelling an auction) goes out immediately, not on commit — on a rollback the push was early. That is within the bus's best-effort, at-most-once contract; the retry converges the real state. Don't use the bus from a handler for anything a client must not see early.
 - **Delivery must never depend on wall-clock context.** The event carries `occurredAt`; a handler may run minutes or days later (retries, recovery, a consumer added after the fact). The auction cleanup consumer deliberately uses processing-time semantics — it cancels whatever is open *now*, not what was open at event time.
 
@@ -122,7 +122,25 @@ All repair actions are safe to race: opening a ledger row is `ON CONFLICT DO NOT
 
 ## Versioning an event
 
-The decision rule first: **if old payloads still decode into the new class, you don't bump.** A new `Option` field, a field with a sensible default, a hand-written tolerant decoder — that's the "additive within `.v1`" path, and it's a normal code change. Bump to `.v2` only when old payloads *can't* decode, or would decode into something that lies about what happened.
+The decision rule first: **if old payloads still decode into the new class, you don't bump.** A new `Option` field or a hand-written tolerant decoder — that's the "additive within `.v1`" path, and it's a normal code change. A default value on the case class doesn't help: the derived codec ignores it and fails on the missing field, so a field with a default needs the hand-written decoder (below). Bump to `.v2` only when old payloads *can't* decode, or would decode into something that lies about what happened.
+
+`EventSamplesSpec` holds you to it. It finds every event with a `DomainEventDescriptor` in an object and needs a sample of its stored payload, `src/test/resources/domain-events/<event type>.json`, which the event's codec must decode. When a change to the class makes it fail, the rows in production stop decoding too, and a delivery that can't decode its payload is dropped. So change the class, not the sample. When a new version of the class writes more fields, turn the file into an array and add a payload that has them.
+
+A tolerant decoder adds what old payloads lack to their JSON, then leaves the rest to the derived codec:
+
+```scala
+final case class UserAccountDeleted(userId: UserId, reason: String)
+object UserAccountDeleted {
+  given EventCodec[UserAccountDeleted] = {
+    val derived  = EventCodec.derived[UserAccountDeleted]
+    val defaults = Json.obj("reason" -> Json.fromString("unknown"))
+    new EventCodec[UserAccountDeleted] {
+      def encode(event: UserAccountDeleted): Json                   = derived.encode(event)
+      def decode(json: Json): Either[Throwable, UserAccountDeleted] = derived.decode(defaults.deepMerge(json))
+    }
+  }
+}
+```
 
 A bump looks like this. The frozen shape takes the version suffix; the current shape keeps the good name, so suffixes accrete on dead code, not live code. The wire strings being explicit is what makes the rename safe (nothing about delivery keys off the class name), and the aggregate identity stays the same across versions:
 

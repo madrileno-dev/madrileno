@@ -74,7 +74,7 @@ class HeapdumpAdminRouter(override protected val rateLimiterRuntime: RateLimiter
 
 object HeapdumpAdminRouter {
   private[admin] def defaultPath: IO[String] =
-    IO.realTimeInstant.map { now =>
+    Clock[IO].realTimeInstant.map { now =>
       val tmp       = System.getProperty("java.io.tmpdir")
       val timestamp = now.toString.replace(':', '-').replace('.', '-')
       val pid       = ProcessHandle.current().pid()

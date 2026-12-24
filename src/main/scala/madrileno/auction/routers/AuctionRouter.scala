@@ -5,8 +5,7 @@ import fs2.Stream
 import madrileno.auction.domain.*
 import madrileno.auction.routers.dto.*
 import madrileno.auction.services.*
-import madrileno.auth.domain.AuthContext
-import madrileno.user.domain.UserId
+import madrileno.user.domain.{AuthContext, UserId}
 import madrileno.utils.events.bus.EventBus
 import madrileno.utils.http.{BaseRouter, RateLimitDirectives, RateLimiterRuntime}
 import madrileno.utils.observability.TelemetryContext

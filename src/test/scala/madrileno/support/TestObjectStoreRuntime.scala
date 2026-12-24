@@ -2,6 +2,7 @@ package madrileno.support
 
 import cats.effect.{IO, Ref}
 import fs2.{Chunk, Stream}
+import madrileno.utils.db.transactor.NoOpenTransaction
 import madrileno.utils.storage.{ObjectStat, ObjectStore, ObjectStoreRuntime, ObjectTooLarge, PresignedPut, SignedUrlTtl, StorageKey}
 import org.http4s.headers.`Content-Type`
 import org.http4s.{Header, Headers, Uri}
@@ -21,6 +22,7 @@ object TestObjectStoreRuntime {
           key: StorageKey,
           contentType: `Content-Type`,
           body: Stream[IO, Byte]
+        )(using NoOpenTransaction
         ): IO[Long] =
           body.compile.to(ByteVector).flatMap(bytes => state.update(_.updated(key, contentType -> bytes)).as(bytes.size.toLong))
 
@@ -28,6 +30,7 @@ object TestObjectStoreRuntime {
           key: StorageKey,
           ttl: SignedUrlTtl,
           fileName: Option[String]
+        )(using NoOpenTransaction
         ): IO[ObjectStore.GetResult] = {
           val _ = ttl
           state.get.map(_.get(key)).map {
@@ -36,13 +39,14 @@ object TestObjectStoreRuntime {
           }
         }
 
-        override def delete(key: StorageKey): IO[Unit] = state.update(_ - key)
+        override def delete(key: StorageKey)(using NoOpenTransaction): IO[Unit] = state.update(_ - key)
 
         override def presignPut(
           key: StorageKey,
           ttl: SignedUrlTtl,
           contentType: `Content-Type`,
           contentLength: Long
+        )(using NoOpenTransaction
         ): IO[PresignedPut] = {
           val _       = ttl
           val url     = Uri.unsafeFromString(s"https://example.test/${key.render}")
@@ -53,10 +57,10 @@ object TestObjectStoreRuntime {
           IO.pure(PresignedPut(url, headers))
         }
 
-        override def head(key: StorageKey): IO[Option[ObjectStat]] =
+        override def head(key: StorageKey)(using NoOpenTransaction): IO[Option[ObjectStat]] =
           state.get.map(_.get(key).map { case (ct, bytes) => ObjectStat(bytes.size, ct) })
 
-        override def fetchBytes(key: StorageKey): IO[Option[ByteVector]] =
+        override def fetchBytes(key: StorageKey)(using NoOpenTransaction): IO[Option[ByteVector]] =
           state.get.flatMap(_.get(key) match {
             case None                                           => IO.pure(None)
             case Some((_, bytes)) if bytes.size > maxFetchBytes =>

@@ -56,7 +56,7 @@ Use these skills instead of rebuilding the steps from existing modules:
 * while working, run only the specs for what you changed:
   `sbt --client "testOnly <pkg>.<module>.*"`. Before committing, once:
   `sbt --client "scalafmtAll; scalafixAll; Test/verifyAll"` (format check,
-  compile, every suite, error codes in the contract)
+  compile, every suite, routes and error codes in the contract)
 * after adding or moving modules, services, repositories, events or tables:
   `git fetch` and `./scripts/architecture.scala --diff origin/main --mermaid`
   (the local `main` may be out of date); fix the new warnings and unclassified
@@ -78,7 +78,13 @@ Use these skills instead of rebuilding the steps from existing modules:
   (`QualifiedNamesSpec` fails otherwise)
 * name things for their responsibility; restrict visibility to sub-packages
   where possible; track who owns each resource and release in order
+* modules import nothing from `main`; `utils` imports nothing from modules
+  except `AuthContext` (`ModuleBoundariesSpec` fails otherwise)
+* `domain` holds values and decisions: no effects, JSON codecs, HTTP or
+  database types, services (`DomainPuritySpec` fails otherwise)
 * in hand-written `sql"..."`, name tables and columns through their `Table`
   object (`HandWrittenSqlSpec` fails otherwise; exceptions go in its
   `exemptions`, with the reason)
+* in main sources read the time from `Clock[IO]`, never `Instant.now()`
+  (`WallClockSpec` fails otherwise)
 * comments only for what the code cannot say; most files have none

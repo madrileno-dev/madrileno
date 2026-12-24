@@ -53,7 +53,7 @@ class OutboxRecovery(
       .flatMap {
         _.foldMapM { case (eventId, consumer) =>
           if (dispatcher.consumers.contains(consumer))
-            schedulerClient.schedule(dispatcher.instanceFor(consumer, eventId)).as(1L)
+            transactor.inSession(schedulerClient.schedule(dispatcher.instanceFor(consumer, eventId))).as(1L)
           else
             logger.warn(s"pending outbox delivery for unregistered consumer $consumer (event $eventId), leaving for drain").as(0L)
         }

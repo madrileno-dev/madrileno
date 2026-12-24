@@ -2,7 +2,7 @@ package madrileno.user
 
 import cats.effect.{Clock, IO}
 import com.softwaremill.macwire.*
-import madrileno.auth.domain.AuthContext
+import madrileno.user.domain.AuthContext
 import madrileno.user.repositories.UserRepository
 import madrileno.user.routers.UserRouter
 import madrileno.user.services.UserService
