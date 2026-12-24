@@ -7,9 +7,12 @@ private[sourcechecks] object ProviderContributions {
     name: String,
     parents: List[String],
     members: List[Stat],
+    stackable: Boolean,
     source: ParsedSource)
 
   private final case class Member(name: String, params: List[List[String]]) {
+    def overrides(other: Member): Boolean = name == other.name && params.map(_.size) == other.params.map(_.size)
+
     def superCall: String = s"super.$name${params.map(_.mkString("(", ", ", ")")).mkString}"
   }
 
@@ -38,18 +41,20 @@ private[sourcechecks] object ProviderContributions {
     for {
       owner <- declared
       if !isProvider(owner.name)
-      provided = ancestors(owner.name, Set.empty).filter(isProvider).flatMap(byName.getOrElse(_, Nil)).flatMap(_.members).flatMap(memberOf)
+      inherited   = ancestors(owner.name, Set.empty).toList.flatMap(byName.getOrElse(_, Nil))
+      provided    = inherited.filter(parent => isProvider(parent.name)).flatMap(_.members).flatMap(memberOf)
+      implemented = inherited.flatMap(_.members).filterNot(_.is[Decl]).flatMap(memberOf)
       stat   <- owner.members
       member <- memberOf(stat)
-      if provided.exists(p => p.name == member.name && p.params.map(_.size) == member.params.map(_.size))
+      if provided.exists(member.overrides) && (owner.stackable || implemented.exists(member.overrides))
     } yield (owner, stat, member)
   }
 
   private def isProvider(name: String): Boolean = name.endsWith("Provider")
 
   private def declarations(source: ParsedSource): List[Declared] = source.tree.collect {
-    case defn: Defn.Trait => Declared(defn.name.value, parentsOf(defn.templ), defn.templ.body.stats, source)
-    case defn: Defn.Class => Declared(defn.name.value, parentsOf(defn.templ), defn.templ.body.stats, source)
+    case defn: Defn.Trait => Declared(defn.name.value, parentsOf(defn.templ), defn.templ.body.stats, stackable = true, source)
+    case defn: Defn.Class => Declared(defn.name.value, parentsOf(defn.templ), defn.templ.body.stats, stackable = false, source)
   }
 
   private def parentsOf(template: Template): List[String] = template.inits.map(_.tpe).flatMap {

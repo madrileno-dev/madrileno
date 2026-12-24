@@ -57,6 +57,13 @@ class ProviderContributionsSpec extends AnyWordSpec with Matchers with EitherVal
                   |}""".stripMargin) shouldBe Right(Nil)
     }
 
+    "accept a class that implements an interface with such a name, where super has nothing to call" in {
+      droppedIn("""trait PaymentProvider { def charge(amount: Int): Boolean }
+                  |class StripePayments extends PaymentProvider with Logging {
+                  |  override def charge(amount: Int): Boolean = true
+                  |}""".stripMargin) shouldBe Right(Nil)
+    }
+
     "find a missing call in a trait, a class and a val, through intermediate traits" in {
       droppedIn("""trait ShopRoutes extends RouteProvider
                   |trait ShopModule extends ShopRoutes { override def route: Route = shop }
