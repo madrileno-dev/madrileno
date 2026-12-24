@@ -45,7 +45,7 @@ cp .env.sample .env
 sbt testFull
 ```
 
-The init script runs `sbt 'scalafixAll; scalafmtSbt; scalafmtAll; clean'` itself before printing the next-steps, because the auction surgery leaves a pile of imports that were used only by the now-deleted methods (e.g. `org.http4s.MediaType`, `madrileno.utils.imaging.*`). The formatter runs after scalafix: removed blocks and a name of another length move alignment and line breaks, and the project's own CI checks the format. `clean` makes the next compile a full one, because scalafix can rewrite the wrong imports after a partial one. If that step fails (e.g., `sbt` not on PATH), the script says so and exits `1`; run the command yourself before `sbt testFull`.
+The init script runs `sbt 'scalafixAll; clean; scalafixAll; scalafmtSbt; scalafmtAll; clean'` itself before printing the next-steps, because the auction surgery leaves a pile of imports that were used only by the now-deleted methods (e.g. `org.http4s.MediaType`, `madrileno.utils.imaging.*`). Two passes because removing one import can free another. The formatter runs after them: removed blocks and a name of another length move alignment and line breaks, and the project's own CI checks the format. Each `clean` makes the next compile a full one, because scalafix can rewrite the wrong imports after a partial one. If that step fails (e.g., `sbt` not on PATH), the script says so and exits `1`; run the command yourself before `sbt testFull`.
 
 If anything's off, `git checkout . && git clean -fd` reverts. It also deletes files of your own that you haven't committed.
 
