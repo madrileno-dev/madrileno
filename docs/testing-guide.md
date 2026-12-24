@@ -252,7 +252,7 @@ Specs in `madrileno.sourcechecks` read the project's own Scala files instead of 
 | `QualifiedNamesSpec` | a name written out from its top-level package, like `java.time.Instant.now()`, in main or test sources |
 | `ModuleBoundariesSpec` | a module importing from `main`, `utils` importing from a module or from `main`, a layer importing from the package of its own module trait |
 | `AgentInstructionsSpec` | a skill whose name isn't its folder or lacks the `backend-` prefix, a doc a skill names that doesn't exist, `AGENTS.md` and `.agents/skills/` listing different skills, a missing `.claude/skills` link (see [ai-assisted-dev.md](ai-assisted-dev.md#skills)) |
-| `TableColumnsSpec` | a `Table` object that differs from the migrated schema in a column, its type or its nullability |
+| `TableColumnsSpec` | a `Table` object that differs from the migrated schema in a column, its type, its nullability or the values a `CHECK` lists |
 
 `QualifiedNamesSpec` counts a name written from a top-level package down to a class or object. The top-level packages are `java`, `javax`, `scala`, the project's own and the first segment of every top-level import. It leaves alone:
 

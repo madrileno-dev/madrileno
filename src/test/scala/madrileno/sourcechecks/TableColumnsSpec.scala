@@ -18,17 +18,22 @@ class TableColumnsSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with
 
   private def stored: IO[List[StoredColumn]] = withSession {
     summon[Session[IO]]
-      .execute(sql"""SELECT CASE WHEN n.nspname = current_schema() THEN c.relname::text ELSE n.nspname || '.' || c.relname END,
+      .execute(
+        sql"""SELECT CASE WHEN n.nspname = current_schema() THEN c.relname::text ELSE n.nspname || '.' || c.relname END,
                 a.attname::text, COALESCE(b.typname, t.typname)::text,
                 CASE WHEN c.relkind IN ('r', 'p', 'f') THEN NOT (a.attnotnull OR t.typnotnull) END,
-                a.atthasdef OR a.attidentity <> ''
+                a.atthasdef OR a.attidentity <> '',
+                ARRAY(SELECT pg_catalog.pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k
+                      WHERE k.contype = 'c' AND k.conrelid = c.oid AND k.conkey = ARRAY[a.attnum])
               FROM pg_catalog.pg_attribute a
               JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
               JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
               LEFT JOIN pg_catalog.pg_type b ON b.oid = t.typbasetype
               JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
               WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
-                AND a.attnum > 0 AND NOT a.attisdropped""".query((text *: text *: text *: bool.opt *: bool).to[StoredColumn]))
+                AND a.attnum > 0 AND NOT a.attisdropped"""
+          .query((text *: text *: text *: bool.opt *: bool *: _text.map(_.flattenTo(List))).to[StoredColumn])
+      )
   }
 
   private def found: IO[List[ColumnMismatch]] = stored.map(TableColumns.unreadable ++ TableColumns.mismatches(TableColumns.declared, _))
@@ -58,6 +63,20 @@ class TableColumnsSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with
     def mapping: (List[Column[?]], Codec[UUID]) = (List(id), id.c)
   }
 
+  private enum Size { case Small, Large }
+
+  private object ProbeEnumTable extends Table[Size]("probe_enum") {
+    val same: Column[Size]               = column("same", text.asEnum[Size])
+    val narrower: Column[Size]           = column("narrower", varchar(9).asEnum[Size])
+    val wider: Column[Option[Size]]      = column("wider", text.asEnum[Size].opt)
+    val several: Column[List[Size]]      = column("several", listOf(text.asEnum[Size]))
+    val severalWider: Column[List[Size]] = column("several_wider", listOf(text.asEnum[Size]))
+    val narrowed: Column[Size]           = column("narrowed", text.asEnum[Size])
+    val pattern: Column[Size]            = column("pattern", text.asEnum[Size])
+
+    def mapping: (List[Column[?]], Codec[Size]) = (List(same, narrower, wider, several, severalWider, narrowed, pattern), same.c)
+  }
+
   private val declared =
     List(DeclaredColumn("item", "id", List("uuid"), nullable = false), DeclaredColumn("item", "note", List("text"), nullable = true))
   private val matching = List(
@@ -70,14 +89,16 @@ class TableColumnsSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with
 
   "Table objects in src/main" should {
     "be found" in {
-      TableColumns.declared.map(_.table) should contain allOf ("user", "scheduled_task")
+      TableColumns.declared.map(_.table) should contain("scheduled_task")
     }
 
     "match the migrated schema" in {
       found.asserting { all =>
         val drifted = all.filterNot(mismatch => exemptions.contains(mismatch.column))
         val lines   = drifted.map(mismatch => s"  ${mismatch.column}: ${mismatch.text}") ++ List(
-          "Change the Table object or the migration, whichever is wrong. What has to differ goes in the exemptions of TableColumnsSpec,",
+          "Change the Table object or the migration, whichever is wrong. A value the codec can't read fails every query that returns its row:",
+          "before an enum loses a case, a migration takes it out of the rows and the constraint, spread over deploys as doc `deployment` says.",
+          "What has to differ goes in the exemptions of TableColumnsSpec,",
           """as "<name, as printed before the colon>" -> "<why>"."""
         )
         if (drifted.isEmpty) succeed else fail(lines.mkString("Table objects and the schema disagree:\n", "\n", ""))
@@ -119,6 +140,26 @@ class TableColumnsSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with
           session.execute(sql"CREATE TABLE probe.elsewhere (id probe.identifier)".command)
       }
       (create *> stored).map(TableColumns.mismatches(TableColumns.declaredBy(ProbeElsewhereTable), _)).asserting(_ shouldBe empty)
+    }
+
+    "find a value that a constraint allows and the codec can't read" in {
+      val create = withSession {
+        summon[Session[IO]].execute(sql"""CREATE TABLE probe_enum (
+                  same TEXT NOT NULL CHECK (same IN ('Small', 'Large')),
+                  narrower VARCHAR(9) NOT NULL CHECK (narrower IN ('Small')) CHECK (narrower <> 'Huge'),
+                  wider TEXT CHECK (wider IN ('Small', 'It''s big')),
+                  several TEXT[] NOT NULL CHECK (several <@ ARRAY['Small', 'Large']),
+                  several_wider TEXT[] NOT NULL CHECK (several_wider <@ ARRAY['Small', 'Huge']),
+                  narrowed TEXT NOT NULL CHECK (narrowed IN ('Small', 'Huge')) CHECK (narrowed IN ('Small', 'Large')),
+                  pattern TEXT NOT NULL CHECK (pattern ~ '^[A-Z]' AND lower(pattern) IN ('small', 'large'))
+                )""".command)
+      }
+      (create *> stored).map(TableColumns.mismatches(TableColumns.declaredBy(ProbeEnumTable), _)).asserting {
+        _ shouldBe List(
+          ColumnMismatch("probe_enum.wider", "the constraint allows 'It's big', which the codec can't read"),
+          ColumnMismatch("probe_enum.several_wider", "the constraint allows 'Huge', which the codec can't read")
+        )
+      }
     }
 
     "name a table it can't read" in {

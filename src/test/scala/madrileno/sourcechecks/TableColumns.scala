@@ -5,20 +5,27 @@ import org.reflections.Reflections
 
 import java.lang.reflect.Modifier
 import scala.jdk.CollectionConverters.*
+import scala.util.Try
+import scala.util.matching.Regex
 
 private[sourcechecks] final case class DeclaredColumn(
   table: String,
   name: String,
   types: List[String],
   nullable: Boolean,
-  mapped: Boolean = true)
+  mapped: Boolean = true,
+  reads: String => Boolean = _ => true)
 
 private[sourcechecks] final case class StoredColumn(
   table: String,
   name: String,
   dataType: String,
   nullable: Option[Boolean],
-  hasDefault: Boolean)
+  hasDefault: Boolean,
+  constraints: List[String] = Nil) {
+  def listedValues: List[String] =
+    constraints.map(TableColumns.valuesListedIn(_, name)).filter(_.nonEmpty).reduceOption(_ intersect _).getOrElse(Nil)
+}
 
 private[sourcechecks] final case class ColumnMismatch(column: String, text: String)
 
@@ -68,8 +75,20 @@ private[sourcechecks] object TableColumns {
       unquoted(column.name),
       types.map(_.name.takeWhile(_ != '(')),
       nullable = column.codec.decode(0, types.map(_ => None)).isRight,
-      mapped
+      mapped,
+      reads = value => {
+        val stored = if (types.exists(_.name.startsWith("_"))) s"""{"$value"}""" else value
+        Try(column.codec.decode(0, List(Some(stored)))).toOption.exists(_.isRight)
+      }
     )
+  }
+
+  def valuesListedIn(constraint: String, column: String): List[String] = {
+    val list = s"""CHECK \\(+"?${Regex.quote(column)}"?\\)?(?:::[a-z ]+(?:\\[\\])?)? (?:= ANY|<@) \\(*ARRAY\\[([^\\]]*)\\]""".r
+    list
+      .findPrefixMatchOf(constraint)
+      .toList
+      .flatMap(found => """'((?:[^']|'')*)'::""".r.findAllMatchIn(found.group(1)).map(_.group(1).replace("''", "'")))
   }
 
   def mismatches(declared: List[DeclaredColumn], stored: List[StoredColumn]): List[ColumnMismatch] = {
@@ -95,7 +114,8 @@ private[sourcechecks] object TableColumns {
           case true  => "the column is nullable, the codec has no .opt"
           case false => "the codec has .opt, the column is NOT NULL"
         }
-        dataType.toList ++ nulls
+        val values = actual.listedValues.filterNot(declared.reads).map(value => s"the constraint allows '$value', which the codec can't read")
+        dataType.toList ++ nulls ++ (if (dataType.isEmpty) values else Nil)
     }
     texts.map(ColumnMismatch(s"${declared.table}.${declared.name}", _))
   }
