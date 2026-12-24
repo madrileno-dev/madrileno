@@ -122,7 +122,25 @@ All repair actions are safe to race: opening a ledger row is `ON CONFLICT DO NOT
 
 ## Versioning an event
 
-The decision rule first: **if old payloads still decode into the new class, you don't bump.** A new `Option` field, a field with a sensible default, a hand-written tolerant decoder — that's the "additive within `.v1`" path, and it's a normal code change. Bump to `.v2` only when old payloads *can't* decode, or would decode into something that lies about what happened.
+The decision rule first: **if old payloads still decode into the new class, you don't bump.** A new `Option` field or a hand-written tolerant decoder — that's the "additive within `.v1`" path, and it's a normal code change. A default value on the case class doesn't help: the derived codec ignores it and fails on the missing field, so a field with a default needs the hand-written decoder (below). Bump to `.v2` only when old payloads *can't* decode, or would decode into something that lies about what happened.
+
+`EventSamplesSpec` holds you to it. It finds every event with a `DomainEventDescriptor` in an object and needs a sample of its stored payload, `src/test/resources/domain-events/<event type>.json`, which the event's codec must decode. When a change to the class makes it fail, the rows in production stop decoding too, and a delivery that can't decode its payload is dropped. So change the class, not the sample. When a new version of the class writes more fields, turn the file into an array and add a payload that has them.
+
+A tolerant decoder adds what old payloads lack to their JSON, then leaves the rest to the derived codec:
+
+```scala
+final case class UserAccountDeleted(userId: UserId, reason: String)
+object UserAccountDeleted {
+  given EventCodec[UserAccountDeleted] = {
+    val derived  = EventCodec.derived[UserAccountDeleted]
+    val defaults = Json.obj("reason" -> Json.fromString("unknown"))
+    new EventCodec[UserAccountDeleted] {
+      def encode(event: UserAccountDeleted): Json                   = derived.encode(event)
+      def decode(json: Json): Either[Throwable, UserAccountDeleted] = derived.decode(defaults.deepMerge(json))
+    }
+  }
+}
+```
 
 A bump looks like this. The frozen shape takes the version suffix; the current shape keeps the good name, so suffixes accrete on dead code, not live code. The wire strings being explicit is what makes the rename safe (nothing about delivery keys off the class name), and the aggregate identity stays the same across versions:
 

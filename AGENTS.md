@@ -67,4 +67,6 @@ Use these skills instead of rebuilding the steps from existing modules:
 * in hand-written `sql"..."`, name tables and columns through their `Table`
   object (`HandWrittenSqlSpec` fails otherwise; exceptions go in its
   `exemptions`, with the reason)
+* in main sources read the time from `Clock[IO]`, never `Instant.now()`
+  (`WallClockSpec` fails otherwise)
 * comments only for what the code cannot say; most files have none
