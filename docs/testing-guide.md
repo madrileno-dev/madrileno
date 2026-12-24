@@ -244,11 +244,12 @@ Delivery timing (`at`/`in` parameters) is a scheduler concern, not SMTP. Test de
 
 Specs in `madrileno.sourcechecks` read the project's own Scala files instead of running its code. `ProjectSources` parses `src/main/scala` and `src/test/scala` with scalameta once per test run, and every source check reads the same parsed trees. A file that doesn't parse fails the checks, with its line.
 
-`sbt test` only re-runs suites whose own classes or dependencies changed, and an edited repository isn't a dependency of a source check. So the build generates `SourcesDigest`, a hash of every Scala source and migration, `AGENTS.md`, the skills and the docs, and `ProjectSources` and `AgentInstructions` depend on it. Any edit to a source changes the digest, and `sbt test` re-runs the source checks with the suites the edit touches.
+`sbt test` only re-runs suites whose own classes or dependencies changed, and an edited repository isn't a dependency of a source check. So the build generates `SourcesDigest`, a hash of every file the checks read, and they depend on it. Any edit to one changes the digest, and `sbt test` re-runs the source checks with the suites the edit touches.
 
 | Spec | Fails on |
 |---|---|
 | `WallClockSpec` | `Instant.now()`, `System.currentTimeMillis` or another read of the system clock under `src/main/scala`; read a `Clock[IO]` instead, so tests can set the time |
+| `EventSamplesSpec` | an outbox event without a stored sample, or whose class can't read it (see [outbox.md](outbox.md#versioning-an-event)) |
 | `HandWrittenSqlSpec` | a table or column written as text in a `sql"…"` string under `src/main/scala` (see [database.md](database.md#hand-written-sql)) |
 | `QualifiedNamesSpec` | a name written out from its top-level package, like `java.time.Instant.now()`, in main or test sources |
 | `ModuleBoundariesSpec` | a module importing from `main`, `utils` importing from a module or from `main`, a layer importing from the package of its own module trait |

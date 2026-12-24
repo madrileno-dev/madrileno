@@ -124,7 +124,7 @@ All repair actions are safe to race: opening a ledger row is `ON CONFLICT DO NOT
 
 The decision rule first: **if old payloads still decode into the new class, you don't bump.** A new `Option` field or a hand-written tolerant decoder — that's the "additive within `.v1`" path, and it's a normal code change. A default value on the case class doesn't help: the derived codec ignores it and fails on the missing field, so a field with a default needs the hand-written decoder (below). Bump to `.v2` only when old payloads *can't* decode, or would decode into something that lies about what happened.
 
-A test holds you to it: `UserAccountDeletedSpec` decodes a payload as `domain_event` stores it. Write one with every new event, and never edit the stored JSON in it. When a change to the class makes the test fail, the rows in production stop decoding too, and a delivery that can't decode its payload is dropped.
+`EventSamplesSpec` holds you to it. It finds every event with a `DomainEventDescriptor` in an object and needs a sample of its stored payload, `src/test/resources/domain-events/<event type>.json`, which the event's codec must decode. When a change to the class makes it fail, the rows in production stop decoding too, and a delivery that can't decode its payload is dropped. So change the class, not the sample. When a new version of the class writes more fields, turn the file into an array and add a payload that has them.
 
 A tolerant decoder adds what old payloads lack to their JSON, then leaves the rest to the derived codec:
 
