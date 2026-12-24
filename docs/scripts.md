@@ -142,7 +142,7 @@ The wrapper depends on a cached classpath at `target/console-classpath`, written
 - Deps change in `build.sbt`: same — next `sbt compile` resolves new deps and rewrites the cache.
 - Daily dev: nothing extra needed; the file stays valid as long as compile is current.
 
-If the cache is missing, the wrapper prints `run \`sbt compile\` first` and exits 2.
+If the cache is missing, the wrapper prints `run \`sbt compile\` first` and exits 2. In a linked git worktree without a `.env` it exits 2 as well, because the app's defaults would open the main checkout's database.
 
 Boot time: `./scripts/dev-console.scala` returns a REPL prompt in ~5s (scala-cli compile + JVM warmup). The actual `ConsoleApplication.boot()` (DB pool, HTTP client, scheduler, S3 backend, event bus) only runs on first `app` reference and adds ~3-5s to that first call.
 
@@ -370,7 +370,7 @@ Starts, stops and inspects the app as a process of its own, outside the sbt serv
 - The health probe is a plain HTTP/1.0 request on a socket it closes at once. A pooled keep-alive connection would make the app's graceful shutdown wait out `HTTP_SHUTDOWN_TIMEOUT`, and `stop` would take 30 seconds instead of 3.
 - `migrate` runs `<package>.main.MigrateMain` in the foreground with the same classpath and environment.
 
-Exit codes: 0 ok, 1 the app is not in the asked-for state or failed to get there, 2 bad arguments, not the project root, or no `.env` for a command that needs one.
+Exit codes: 0 ok, 1 the app is not in the asked-for state or failed to get there, 2 bad arguments, not the project root, no `.env` for a command that needs one, or a linked worktree whose `.env` has the main checkout's port or database. The main checkout only prints a warning when a worktree shares them, so a stray worktree cannot stop it.
 
 ### What it doesn't do
 
@@ -414,6 +414,7 @@ All workflows verify template content (our docs, our scripts). A forked project 
 - `doctor.scala` — standalone apart from `workspace/`, which it includes for the workspace check
 - `mcp-server.scala` — standalone, no companion files
 - `architecture.scala` + `architecture/` — entry point (CLI) + the extractor, diff and renderers it includes; `architecture/*.test.scala` are its unit tests (`scala-cli test scripts/architecture.scala`)
-- `app.scala` + `app/` — launcher. The decisions (`.env` parsing, what the pid file and the health check add up to, when to give up, what each command does in each state) are plain functions with munit tests: `scala-cli test scripts/app.scala`
+- `app.scala` + `app/` — launcher. The decisions (what the pid file and the health check add up to, when to give up, what each command does in each state) are plain functions with munit tests: `scala-cli test scripts/app.scala`
+- `checkout/` — what a checkout knows about itself and the others of the same project: its git worktrees, the settings in each `.env`, and what two of them share. `app.scala` includes it, and its tests run with the launcher's
 - `workspace.scala` + `workspace/` — entry point + reading the members, the `AGENTS.md` block, the MCP config merge and the plan of what to change at the root; munit tests: `scala-cli test scripts/workspace.scala`. `doctor.scala` includes `workspace/` for its check
 - `check-links.scala` — standalone; template-only, deleted on init

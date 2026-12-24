@@ -4,10 +4,12 @@
 //> using jvm 21
 //> using toolkit default
 //> using dep com.lihaoyi::mainargs:0.7.8
+//> using file checkout/Checkout.scala
 //> using mainClass DevConsole
 
 // Launches a scala-cli REPL with the project's wire graph live. See `docs/scripts.md`.
 
+import checkout.Checkout
 import mainargs.{ParserForMethods, main}
 
 // `__package__` is substituted with the auto-detected project package at launch,
@@ -41,6 +43,8 @@ object DevConsole {
     val classpathFile = root / "target" / "console-classpath"
 
     require(os.exists(root / "build.sbt"), s"$root doesn't look like the project root (no build.sbt)")
+    val linked = Checkout.at(root).linked
+    require(!linked || os.exists(root / ".env"), Checkout.missingEnv(linked))
     if (!os.exists(classpathFile)) {
       Console.err.println(s"missing $classpathFile")
       Console.err.println("run `sbt compile` first — that hook writes the cached classpath (and ensures project classes exist).")

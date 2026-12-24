@@ -5,9 +5,11 @@
 //> using toolkit default
 //> using dep com.lihaoyi::mainargs:0.7.8
 //> using file app
+//> using file checkout
 //> using mainClass AppMain
 
 import app.*
+import checkout.*
 import mainargs.{arg, main, Flag, ParserForMethods}
 
 import scala.concurrent.duration.*
@@ -73,13 +75,19 @@ object AppMain {
     grace: Int = 50
   ): RealSystem = {
     if (!os.isFile(root / "build.sbt")) fail("run this from the project root (no build.sbt here)")
-    val envFile = root / ".env"
+    val here    = Checkout.at(root)
+    val envFile = here.root / ".env"
     val env     =
       if (os.isFile(envFile)) DotEnv.parse(os.read(envFile))
-      else if (requireEnv) fail("no .env: `cp .env.sample .env` first")
+      else if (requireEnv) fail(Checkout.missingEnv(here.linked))
       else Map.empty[String, String]
+    if (requireEnv) Collisions.of(here, sys.env) match {
+      case Verdict.Refuse(message) => fail(message)
+      case Verdict.Warn(message)   => System.err.println(s"warning: $message")
+      case Verdict.Fine            => ()
+    }
     val port = (sys.env ++ env).get("PORT").flatMap(_.toIntOption).getOrElse(9000)
-    new RealSystem(root, env, port, timeout.seconds, grace.seconds)
+    new RealSystem(here.root, env, port, timeout.seconds, grace.seconds)
   }
 
   private def finish(result: Launcher.Result): Unit = {

@@ -1,4 +1,4 @@
-package app
+package checkout
 
 object DotEnv {
   def parse(text: String): Map[String, String] =

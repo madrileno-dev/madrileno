@@ -1,4 +1,4 @@
-package app
+package checkout
 
 class DotEnvSuite extends munit.FunSuite {
   test("ignores blank lines and comments") {
