@@ -40,11 +40,18 @@ class DomainPuritySpec extends AnyWordSpec with Matchers with EitherValues {
 
     val table = """package app.utils.db
                   |import skunk.*
-                  |trait Table""".stripMargin
+                  |trait Table
+                  |case class Period(from: Int, to: Int)
+                  |object Period { def asOf(day: Int): Fragment[Void] = sql"true" }""".stripMargin
+
+    val money = """package app.utils.money
+                  |import skunk.Codec
+                  |case class Money(amount: BigDecimal)
+                  |object Money { val codec: Codec[Money] = numeric.to[Money] }""".stripMargin
 
     def importing(names: String*) = {
       val domain = names.map(name => s"import $name").mkString("package app.shop.domain\n", "\n", "\ncase class Order(id: Int)")
-      List(storage, table, domain).zipWithIndex
+      List(storage, table, money, domain).zipWithIndex
         .traverse { case (text, index) => ProjectSources.parse(s"$index.scala", text) }
         .map(DomainPurity.breaches(_, "app").map(_.text))
     }
@@ -86,6 +93,10 @@ class DomainPuritySpec extends AnyWordSpec with Matchers with EitherValues {
         "app.utils.flags.domain.FlagKey",
         "app.utils.storage.StorageKey"
       ) shouldBe Right(Nil)
+    }
+
+    "leave a value alone whose companion object or file works with the database" in {
+      importing("app.utils.money.Money", "app.utils.db.Period") shouldBe Right(Nil)
     }
   }
 }

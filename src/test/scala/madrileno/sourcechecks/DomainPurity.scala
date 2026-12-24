@@ -42,13 +42,25 @@ private[sourcechecks] object DomainPurity {
       .flatMap { source =>
         val runtimeNames = ImportedNames.in(source).map(_.path).filter(within(_, Runtimes)).map(_.last).toSet
         definitions(source).collect {
-          case (name, body) if runtimeNames("*") || mentions(body, runtimeNames) => ImportedNames.packageOf(source).drop(root.size) :+ name
+          case defn if (runtimeNames("*") && !isValue(defn)) || mentions(defn, runtimeNames) =>
+            ImportedNames.packageOf(source).drop(root.size) :+ defn.name.value
         }
       }
       .toSet
 
-  private def definitions(source: ParsedSource): List[(String, Tree)] = source.tree.collect {
-    case defn: (Defn & Member) if Trees.ancestors(defn).collectFirst { case outer: Defn => outer }.isEmpty => defn.name.value -> defn
+  private def definitions(source: ParsedSource): List[Defn & Member] = {
+    val topLevel = source.tree.collect {
+      case defn: (Defn & Member) if Trees.ancestors(defn).collectFirst { case outer: Defn => outer }.isEmpty => defn
+    }
+    val (objects, types) = topLevel.partition(_.is[Defn.Object])
+    types ++ objects.filterNot(companion => types.exists(_.name.value == companion.name.value))
+  }
+
+  private def isValue(defn: Defn): Boolean = defn match {
+    case _: Defn.Enum        => true
+    case defined: Defn.Class => defined.mods.exists(_.is[Mod.Case])
+    case defined: Defn.Type  => defined.mods.exists(_.is[Mod.Opaque])
+    case _                   => false
   }
 
   private def mentions(body: Tree, names: Set[String]): Boolean =
