@@ -28,7 +28,7 @@ private[sourcechecks] object DomainPurity {
     within(path, Runtimes) || (within(path, Codecs) && !within(path, JsonValue))
 
   private def isProjectBreach(target: List[String], runners: Set[List[String]]): Boolean =
-    if (target.init.contains(Domain)) false
+    if (target.contains(Domain)) false
     else if (!target.headOption.contains(Platform)) true
     else
       target.startsWith(PlatformJson) ||

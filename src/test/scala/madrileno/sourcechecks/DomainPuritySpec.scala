@@ -81,6 +81,7 @@ class DomainPuritySpec extends AnyWordSpec with Matchers with EitherValues {
         "java.time.Instant",
         "cats.data.NonEmptyList",
         "io.circe.Json",
+        "app.user.domain",
         "app.user.domain.*",
         "app.utils.flags.domain.FlagKey",
         "app.utils.storage.StorageKey"
