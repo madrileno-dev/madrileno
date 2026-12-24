@@ -14,7 +14,7 @@ stir, skunk on Postgres, cats-effect.
   server (`madrileno_overview` lists them), or `docs/<name>.md` if this project
   kept its docs. Read the doc for the area you touch, not all of them. Their
   examples often use the template's auction demo: if this project doesn't have
-  it, `madrileno_module("auction")` shows it, and `docs/README.md` links to it
+  it, `madrileno_module("auction")` shows it, and doc `README` links to it
 * running it in production (health and readiness probes, backups and restore,
   pool size, log format) is doc `deployment`; the database timeouts and what
   answers 503 are in doc `database`

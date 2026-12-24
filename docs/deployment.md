@@ -29,7 +29,7 @@ sbt --client "Docker/publishLocal"
 DOCKER_REPO=ghcr.io/your-org sbt --client "Docker/publish"
 ```
 
-`Docker/publishLocal` produces `madrileno:1.0.0-SNAPSHOT` (matching `version` in `build.sbt`) and `madrileno:latest`. `Docker/publish` is the same plus a push to `$DOCKER_REPO/madrileno:<version>` and `$DOCKER_REPO/madrileno:latest`.
+`Docker/publishLocal` produces `madrileno:1.0.0-SNAPSHOT` (`packageName` in lower case and `version`, both from `build.sbt`) and `madrileno:latest`. `Docker/publish` is the same plus a push to `$DOCKER_REPO/madrileno:<version>` and `$DOCKER_REPO/madrileno:latest`.
 
 To stamp the image with a meaningful version (git SHA, semver tag, CI build number), pass it through `BUILD_VERSION`:
 

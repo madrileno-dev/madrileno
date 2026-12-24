@@ -4,7 +4,7 @@ import java.util.regex.Matcher
 import scala.util.matching.Regex
 
 object Rename {
-  private val upstream  = """(?<!@)\bmadrileno-dev/[^\s)`"'|]+|\bmadrileno\.dev\b|\.madrileno-(?:ref|mcp)\b"""
+  private val upstream  = """(?<!@)\bmadrileno-dev/\S+|\bmadrileno\.dev\b|\.madrileno-(?:ref|mcp)\b|\bmadrileno:workspace\b"""
   private val inPackage = """madrileno(?=\.)|(?<=\bscala/)madrileno\b"""
   private val Mention   = s"($upstream)|($inPackage)|\\bmadrileno\\b".r
 

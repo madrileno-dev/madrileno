@@ -17,11 +17,12 @@
 //
 //   scala-cli run scripts/init-project.scala -- wine-cellar
 //
-// After: `sbt compile`. If anything's off, `git checkout .` reverts.
+// After: `sbt compile`. If anything's off, `git checkout . && git clean -fd` reverts.
 
 import init.Rename
 import mainargs.{Flag, ParserForMethods, arg, main}
 
+import java.io.IOException
 import java.util.regex.Matcher
 
 object InitProject {
@@ -156,7 +157,7 @@ object InitProject {
     for {
       kind <- Seq("main", "test")
       old = root / "src" / kind / "scala" / "madrileno"
-      if os.exists(old)
+      if os.exists(old) && packageName != "madrileno"
     } {
       os.move(old, root / "src" / kind / "scala" / packageName)
     }
@@ -238,8 +239,10 @@ object InitProject {
     // removed blocks and a name of another length move alignment and line breaks.
     val cleanup = "scalafixAll; scalafixAll; scalafmtSbt; scalafmtAll"
     println("Cleaning up auction-leftover imports and formatting (this takes a minute on first run)...")
-    val sbt = os.proc("sbt", cleanup).call(cwd = root, check = false, stdout = os.Inherit, stderr = os.Inherit)
-    if (sbt.exitCode != 0) {
+    val cleaned =
+      try os.proc("sbt", cleanup).call(cwd = root, check = false, stdout = os.Inherit, stderr = os.Inherit).exitCode == 0
+      catch { case _: IOException => false }
+    if (!cleaned) {
       println()
       println("⚠ The cleanup didn't complete. The rename + auction deletion still applied; you can run it again:")
       println(s"  sbt '$cleanup'")

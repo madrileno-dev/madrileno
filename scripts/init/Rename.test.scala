@@ -30,8 +30,16 @@ class RenameSuite extends munit.FunSuite {
       "https://madrileno.dev/manifesto/",
       "!.madrileno-ref",
       ".madrileno-mcp/repo/",
-      "madrileno_doc(\"http\")"
+      "madrileno_doc(\"http\")",
+      "<!-- madrileno:workspace begin -->"
     ).foreach(text => assertEquals(renamed(text), text))
+  }
+
+  test("a repository's name ends where its link does") {
+    assertEquals(
+      renamed("[repo](https://github.com/madrileno-dev/madrileno) and madrileno, `madrileno-dev/madrileno-mobile` or madrileno"),
+      "[repo](https://github.com/madrileno-dev/madrileno) and Wine-Cellar, `madrileno-dev/madrileno-mobile` or Wine-Cellar"
+    )
   }
 
   test("the npm scope of the generated contracts follows the project") {

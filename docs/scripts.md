@@ -29,7 +29,7 @@ What it does, in order:
    - Drops blocks bracketed by `// scripts:auction-block-start` / `// scripts:auction-block-end` — auction-coupled fragments in test support that can't be deleted as whole files (today: two in `TestData.scala`, one in `TestApplicationLoader.scala`, one in `SchedulerAdminRouterSpec.scala`, one in `OutboxWiringSpec.scala`). The markers must occupy their own line — inline mentions in prose are ignored.
    - Drops `import madrileno.auction.*` lines and `with AuctionModule` lines from the loaders' `extends` chains.
    - Renames `madrileno.<X>` package references to `<package>.<X>`, and the `scala/madrileno` source directory in paths to `scala/<package>`.
-   - Renames standalone `madrileno` to `<project-name>` (HOCON `app.name`, `OTEL_SERVICE_NAME`, `PG_DATABASE`, `MAILER_FROM_ADDRESS`, README/doc references, etc.).
+   - Renames standalone `madrileno` to `<project-name>` (HOCON `app.name`, `OTEL_SERVICE_NAME`, `PG_DATABASE`, `S3_BUCKET`, README/doc references, etc.).
    - **Keeps the template's own names**: links to its GitHub repositories and website, `.madrileno-ref`, `.madrileno-mcp/` and the `madrileno_*` tools.
    - **Skips `docs/mcp.md` and `docs/updating-from-upstream.md`**: they describe the template and its MCP server, so the repo URL and the paths in their examples are upstream ones.
 5. **Renames the source directories** — `src/{main,test}/scala/madrileno/` → `src/{main,test}/scala/<package>/`.
@@ -47,7 +47,7 @@ sbt testFull
 
 The init script runs `sbt 'scalafixAll; scalafixAll; scalafmtSbt; scalafmtAll'` itself before printing the next-steps, because the auction surgery leaves a pile of imports that were used only by the now-deleted methods (e.g. `org.http4s.MediaType`, `madrileno.utils.imaging.*`). Two passes because removing one import can free another. The formatter runs last: removed blocks and a name of another length move alignment and line breaks, and the project's own CI checks the format. If that step fails (e.g., `sbt` not on PATH), re-run it manually before `sbt testFull`.
 
-If anything's off, `git checkout .` reverts.
+If anything's off, `git checkout . && git clean -fd` reverts. It also deletes files of your own that you haven't committed.
 
 ### About the marker convention
 
@@ -396,12 +396,12 @@ Exit codes: 0 written or up to date, 1 `check` found the root out of date, 2 not
 The repo ships five GitHub Actions. `.github/workflows/scala.yml` is the project's own CI (a `lint` job for format check and scalafix, a `build` job for compile and test) — kept on init like any other project file. The other four are **template-internal**: they validate template content and are deleted by `init-project.scala` (along with `scripts/check-links.scala`, which only the link-check workflow uses):
 
 - **`.github/workflows/link-check.yml`** — runs `scripts/check-links.scala` on PRs touching markdown. The script walks every `.md`, extracts `[text](target)` links, verifies internal targets exist (relative paths + `#anchor` heading slugs). Externals + `mailto:` / `tel:` are skipped. Code spans + fenced blocks are stripped first so Scala signatures inside code samples don't trip the regex.
-- **`.github/workflows/script-tests.yml`** — runs on PRs touching `scripts/` or `src/main/`, since the init, scaffold and architecture checks depend on the app's code too. Six jobs:
+- **`.github/workflows/script-tests.yml`** — runs on PRs touching `scripts/`, `src/` or the build and formatter settings, since the init, scaffold and architecture checks depend on the app's code too, and the blocks that init removes are in the tests. Six jobs:
   - `compile-scripts` — checks that everything under `scripts/` is formatted with the project's scalafmt config, then compiles every `scripts/*.scala` and runs it with `--help`, which catches dependency drift and a broken entry point. Two module templates are excluded in `.scalafmt.conf`, since a placeholder followed by `:` makes them unparseable as Scala
   - `test-architecture` — runs the architecture map's unit tests, then `./scripts/architecture.scala --strict` on the template, which fails on any warning or unclassified item
   - `test-app-launcher` — runs the launcher's unit tests, `scala-cli test scripts/app.scala`
   - `run-doctor` — smoke-runs `scripts/doctor.scala`, accepts exit `0` or `1` (CI has no dev stack so doctor's "checks failed" exit is expected; anything else is a real crash)
-  - `test-init-project` — `git clone`s the repo into a temp dir, runs `./scripts/init-project.scala wine-cellar`, asserts the rename / auction-drop / workflow-cleanup happened, runs `./scripts/architecture.scala --strict` on the result, then the format check, scalafix and the tests that the project's own CI runs. Also runs the unit tests of the rename, `scala-cli test scripts/init-project.scala`
+  - `test-init-project` — `git clone`s the repo into a temp dir, runs `./scripts/init-project.scala wine-cellar`, asserts the rename / auction-drop / workflow-cleanup happened, runs `./scripts/architecture.scala --strict` on the result, then the format check, scalafix, the tests and the contract check that the project's own CI runs. A second copy, made with `--keep-docs`, has its names and links checked. Also runs the unit tests of the rename, `scala-cli test scripts/init-project.scala`
   - `test-scaffold-module` — same shape, runs `./scripts/scaffold-module.scala Wine wines`, asserts generated files exist + `WineModule` is wired into `ApplicationLoader`, then `sbt compile`s
 - **`.github/workflows/workspace.yml`** — on PRs touching `workspace.scala`, `scripts/workspace/` or `.agents/`, and nightly: runs the generator's unit tests, clones the web and mobile apps' `main` next to the checkout, runs `generate` and `check`, and fails unless both apps are in the generated table. Nightly, because a change in either app can break the workspace without a PR here.
 - **`.github/workflows/site-dispatch.yml`** — on a push to `main` touching `docs/**` or `README.md`, sends a `docs-updated` repository dispatch to `madrileno-dev/madrileno-dev.github.io` so the website rebuilds. Needs the `SITE_DISPATCH_TOKEN` secret (a fine-grained PAT scoped to the site repo, Contents read/write).
