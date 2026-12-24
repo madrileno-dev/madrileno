@@ -99,6 +99,7 @@ object InitProject {
     //     link graph it walks no longer exists locally.
     val templateCiFiles = List(
       root / ".github" / "workflows" / "link-check.yml",
+      root / ".github" / "workflows" / "parallel-work.yml",
       root / ".github" / "workflows" / "script-tests.yml",
       root / ".github" / "workflows" / "site-dispatch.yml",
       root / ".github" / "workflows" / "workspace.yml",
@@ -221,7 +222,7 @@ object InitProject {
     println(s"Deleted: ${deleted.size} auction-related paths")
     if (templateCiFiles.nonEmpty)
       println(
-        s"Deleted: ${templateCiFiles.size} template-internal CI files (link-check + script-tests + site-dispatch + workspace workflows, check-links.scala)"
+        s"Deleted: ${templateCiFiles.size} template-internal CI files (link-check + parallel-work + script-tests + site-dispatch + workspace workflows, check-links.scala)"
       )
     if (licenseDeleted) println("Deleted: LICENSE (the template's Apache-2.0 — generated projects may relicense freely)")
     if (docsDeleted) println("Deleted: docs/ (pass --keep-docs to retain a local copy; the MCP server serves them from the pinned ref)")

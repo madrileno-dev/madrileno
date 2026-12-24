@@ -1,0 +1,100 @@
+# Template-internal CI helper — runs the main checkout and one worktree side by side.
+# `scripts/init-project.scala` deletes this workflow on init.
+name: Parallel work
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "47 4 * * *"
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - "scripts/app.scala"
+      - "scripts/app/**"
+      - "scripts/checkout/**"
+      - "scripts/feature.scala"
+      - "scripts/feature/**"
+      - "scripts/init-project.scala"
+      - "docker-compose.yml"
+      - ".env.sample"
+      - ".github/workflows/parallel-work.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  side-by-side:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up JDK
+        uses: actions/setup-java@v6
+        with:
+          java-version-file: .sdkmanrc
+          cache: 'sbt'
+      - uses: sbt/setup-sbt@v1
+      - uses: VirtusLab/scala-cli-setup@d320e01a605bf27128a5657575382668f83ef34e # v1
+      - name: Run a renamed project's main checkout and a worktree next to each other
+        run: |
+          set -euo pipefail
+          DEST="${DEST:-/tmp/parallel}"
+          STACK_PORT="${STACK_PORT:-55432}"
+          APP_PORT="${APP_PORT:-9000}"
+
+          expect() {
+            local code=$1 text=$2 rc=0 out
+            shift 2
+            echo "==> $PWD: $*"
+            out=$("$@" 2>&1) || rc=$?
+            echo "$out"
+            [ "$rc" -eq "$code" ] || { echo "expected exit $code, got $rc"; exit 1; }
+            grep -qF -- "$text" <<< "$out" || { echo "expected in the output: $text"; exit 1; }
+          }
+          healthy() { curl -fsS "http://localhost:$1/v1/health-check" > /dev/null; }
+          databases() { docker compose exec -T postgres psql -U postgres -Atc "SELECT datname FROM pg_database"; }
+
+          git clone . "$DEST/shop"
+          cd "$DEST/shop"
+          ./scripts/init-project.scala Wine-Cellar
+          git add -A
+          git -c user.name=ci -c user.email=ci@example.com commit -qm "Wine-Cellar"
+          sed -e "s/^PORT=.*/PORT=$APP_PORT/" -e "s/^PG_PORT=.*/PG_PORT=$STACK_PORT/" .env.sample > .env
+          docker compose up -d --wait
+          CHECKOUT_TEST_PG_PORT="$STACK_PORT" scala-cli test scripts/app.scala
+          expect 0 "app ready" ./scripts/app.scala start
+
+          git worktree add ../invoices -b feat/invoices
+          cd ../invoices
+          expect 2 "./scripts/feature.scala setup" ./scripts/app.scala start
+          cp ../shop/.env .env
+          expect 2 "./scripts/feature.scala setup" ./scripts/app.scala start
+          expect 0 "Wine-Cellar_feat_invoices" ./scripts/feature.scala setup
+          expect 0 "created database Wine-Cellar_feat_invoices" ./scripts/app.scala start
+          port=$(sed -n 's/^PORT=//p' .env)
+          [ "$port" != "$APP_PORT" ] || { echo "the worktree has the main checkout's port"; exit 1; }
+          healthy "$APP_PORT"
+          healthy "$port"
+          databases | grep -qxF "Wine-Cellar"
+          databases | grep -qxF "Wine-Cellar_feat_invoices"
+
+          expect 1 "stop" ./scripts/app.scala migrate --reset
+          expect 0 "" ./scripts/app.scala stop
+          expect 0 "database reset" ./scripts/app.scala migrate --reset
+          expect 0 "app ready" ./scripts/app.scala start
+
+          cd ../shop
+          healthy "$APP_PORT"
+          expect 0 "" ./scripts/app.scala stop
+          expect 1 "./scripts/app.scala claim" ./scripts/app.scala migrate --reset
+
+          cd ../invoices
+          expect 0 "" ./scripts/app.scala stop
+          sbt --client shutdown
+          cd ../shop
+          git worktree remove --force ../invoices
+          expect 0 "Wine-Cellar_feat_invoices" ./scripts/feature.scala prune
+          expect 0 "dropped Wine-Cellar_feat_invoices" ./scripts/feature.scala prune Wine-Cellar_feat_invoices
+          databases | grep -qxF "Wine-Cellar"
+          ! databases | grep -qxF "Wine-Cellar_feat_invoices"
+          sbt --client shutdown
