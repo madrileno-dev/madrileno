@@ -2,10 +2,10 @@ package __package__.__aggregate__
 
 import cats.effect.{Clock, IO}
 import com.softwaremill.macwire.*
-import __package__.auth.domain.AuthContext
 import __package__.__aggregate__.repositories.__Aggregate__Repository
 import __package__.__aggregate__.routers.__Aggregate__Router
 import __package__.__aggregate__.services.__Aggregate__Service
+import __package__.user.domain.AuthContext
 import __package__.utils.db.transactor.Transactor
 import __package__.utils.http.AuthRouteProvider
 import __package__.utils.observability.TelemetryContext

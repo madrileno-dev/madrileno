@@ -5,6 +5,8 @@ import com.auth0.jwt.exceptions.TokenExpiredException
 import com.auth0.jwt.{JWT, JWTCreator}
 import io.circe.*
 import madrileno.auth.domain.InternalJwt
+import madrileno.user.domain.AuthContext
+import madrileno.utils.json.JsonProtocol.given
 import pureconfig.*
 
 import java.nio.charset.StandardCharsets.UTF_8
@@ -76,6 +78,8 @@ class JwtService(config: JwtService.Config) {
 
 object JwtService {
   final case class Config(secret: String, validFor: Duration) derives ConfigReader
+
+  given Codec.AsObject[AuthContext] = Codec.AsObject.derived
 }
 
 enum DecodingResult[A] {

@@ -57,7 +57,7 @@ private[repositories] final case class AuctionImageRow(
   auctionId: AuctionId,
   storageKey: StorageKey,
   fileName: String,
-  contentType: `Content-Type`,
+  contentType: ContentType,
   sizeBytes: SizeBytes,
   position: ImagePosition,
   uploadedAt: Instant,

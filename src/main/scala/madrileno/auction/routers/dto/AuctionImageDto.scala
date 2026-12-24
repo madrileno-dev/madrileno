@@ -3,8 +3,6 @@ package madrileno.auction.routers.dto
 import madrileno.auction.domain.*
 import madrileno.utils.imaging.{Height, Width}
 import madrileno.utils.json.JsonProtocol.*
-import org.http4s.Header
-import org.http4s.headers.`Content-Type`
 
 import java.time.Instant
 
@@ -43,7 +41,7 @@ object AuctionImageDto {
       auctionId = image.auctionId,
       url = s"/$apiPrefix/auctions/${image.auctionId}/images/${image.id}/content",
       fileName = image.fileName,
-      contentType = Header[`Content-Type`].value(image.contentType),
+      contentType = image.contentType.unwrap,
       sizeBytes = image.sizeBytes,
       position = image.position,
       uploadedAt = image.uploadedAt,

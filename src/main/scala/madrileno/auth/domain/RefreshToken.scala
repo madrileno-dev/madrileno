@@ -1,13 +1,10 @@
 package madrileno.auth.domain
 
-import cats.effect.IO
-import cats.effect.std.SecureRandom
 import com.comcast.ip4s.IpAddress
 import madrileno.user.domain.UserId
-import madrileno.utils.crypto.{Hmac, SecretBox, Sha256}
+import madrileno.utils.crypto.Sha256
 import pl.iterators.kebs.opaque.Opaque
 
-import java.nio.charset.StandardCharsets.UTF_8
 import java.time.{Duration, Instant}
 import java.util.UUID
 
@@ -25,19 +22,9 @@ opaque type RefreshTokenSecret = String
 object RefreshTokenSecret extends Opaque[RefreshTokenSecret, String] {
   val byteLength: Int = 32
 
-  private val SuccessorKeyLabel = "refresh-token-successor".getBytes(UTF_8)
-
   extension (secret: RefreshTokenSecret) {
     def hash: RefreshTokenSecretHash = RefreshTokenSecretHash(Sha256.base64Url(secret))
-
-    def sealSuccessor(successor: RefreshTokenSecret)(using SecureRandom[IO]): IO[SealedRefreshTokenSecret] =
-      SecretBox.seal(successorKey(secret), successor).map(SealedRefreshTokenSecret.apply)
-
-    def openSuccessor(box: SealedRefreshTokenSecret): Option[RefreshTokenSecret] =
-      SecretBox.open(successorKey(secret), box).map(RefreshTokenSecret.apply)
   }
-
-  private def successorKey(secret: RefreshTokenSecret): Array[Byte] = Hmac.sha256(secret.getBytes(UTF_8), SuccessorKeyLabel)
 }
 
 opaque type RefreshTokenSecretHash = String

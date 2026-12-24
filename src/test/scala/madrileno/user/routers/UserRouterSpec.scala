@@ -1,8 +1,7 @@
 package madrileno.user.routers
 
-import madrileno.auth.domain.AuthContext
 import madrileno.support.{BaseRouteSpec, TestApplicationLoader, TestData}
-import madrileno.user.domain.User
+import madrileno.user.domain.{AuthContext, User}
 import madrileno.user.routers.dto.UserDto
 import madrileno.utils.http.Error
 import madrileno.utils.json.JsonProtocol.*

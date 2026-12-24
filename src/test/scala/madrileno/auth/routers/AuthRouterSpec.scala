@@ -1,7 +1,7 @@
 package madrileno.auth.routers
 
 import cats.effect.IO
-import madrileno.auth.domain.{AuthContext, Credential, FirebaseJwt, Provider, ProviderUserId, RefreshTokenSecret, UserAgent, UserAuth}
+import madrileno.auth.domain.{Credential, FirebaseJwt, Provider, ProviderUserId, RefreshTokenSecret, UserAgent, UserAuth}
 import madrileno.auth.repositories.{RefreshTokenRepository, UserAuthRepository}
 import madrileno.auth.routers.dto.{
   AuthWithEmailRequest,
@@ -13,7 +13,7 @@ import madrileno.auth.routers.dto.{
   SessionDto
 }
 import madrileno.support.{BaseRouteSpec, TestApplicationLoader, TestData}
-import madrileno.user.domain.{EmailAddress, UserId}
+import madrileno.user.domain.{AuthContext, EmailAddress, UserId}
 import madrileno.utils.http.Error
 import madrileno.utils.json.JsonProtocol.*
 import org.http4s.Method.*
