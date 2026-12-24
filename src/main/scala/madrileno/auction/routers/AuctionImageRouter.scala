@@ -30,7 +30,7 @@ class AuctionImageRouter(auctionImageService: AuctionImageService)(using Telemet
       (get & path("auctions" / JavaUUID.as[AuctionId] / "images" / JavaUUID.as[AuctionImageId] / "content") & pathEndOrSingleSlash) {
         (auctionId, imageId) =>
           complete {
-            renderGetResult(auctionImageService.serveImage(auctionId, imageId), "image-not-found", "Image not found")
+            renderGetResult(auctionImageService.serveImage(auctionId, imageId), notFound = error(NotFound, "image-not-found", "Image not found"))
           }
       } ~
       (get & path(
@@ -44,19 +44,19 @@ class AuctionImageRouter(auctionImageService: AuctionImageService)(using Telemet
           complete {
             VariantSpec.byName(specSegment) match {
               case None       => IO.pure[ToResponseMarshallable](error(NotFound, "variant-not-found", s"Unknown variant: $specSegment"))
-              case Some(spec) => renderGetResult(auctionImageService.serveVariant(auctionId, imageId, spec), "variant-not-found", "Variant not found")
+              case Some(spec) =>
+                renderGetResult(
+                  auctionImageService.serveVariant(auctionId, imageId, spec),
+                  notFound = error(NotFound, "variant-not-found", "Variant not found")
+                )
             }
           }
       }
   }
 
-  private def renderGetResult(
-    io: IO[Option[ObjectStore.GetResult]],
-    notFoundCode: String,
-    notFoundMessage: String
-  ): IO[ToResponseMarshallable] =
+  private def renderGetResult(io: IO[Option[ObjectStore.GetResult]], notFound: => ToResponseMarshallable): IO[ToResponseMarshallable] =
     io.map[ToResponseMarshallable] {
-      case None | Some(ObjectStore.GetResult.NotFound)              => error(NotFound, notFoundCode, notFoundMessage)
+      case None | Some(ObjectStore.GetResult.NotFound)              => notFound
       case Some(ObjectStore.GetResult.Redirected(url))              => Response[IO](Status.SeeOther, headers = Headers(Location(url)))
       case Some(ObjectStore.GetResult.Streamed(ct, fileName, body)) =>
         val baseHeaders = Headers(ct)

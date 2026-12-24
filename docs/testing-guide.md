@@ -252,6 +252,8 @@ Specs in `madrileno.sourcechecks` read the project's own Scala files instead of 
 | `QualifiedNamesSpec` | a name written out from its top-level package, like `java.time.Instant.now()`, in main or test sources |
 | `AgentInstructionsSpec` | a skill whose name isn't its folder or lacks the `backend-` prefix, a doc a skill names that doesn't exist, `AGENTS.md` and `.agents/skills/` listing different skills, a missing `.claude/skills` link (see [ai-assisted-dev.md](ai-assisted-dev.md#skills)) |
 
+One source check is a task instead of a spec: `Test/verifyContract` compares the routers with the OpenAPI spec that Baklava writes after the tests, so it runs after `testFull` (see [http.md](http.md#openapi-and-swagger-ui)).
+
 `QualifiedNamesSpec` counts a name written from a top-level package down to a class or object. The top-level packages are `java`, `javax`, `scala`, the project's own and the first segment of every top-level import. It leaves alone:
 
 - a name qualified by an imported package (`mutable.ListBuffer` after `import scala.collection.mutable`), and a package path that reaches no class (`fs2.text.utf8.decode`)
@@ -318,7 +320,7 @@ sbt "testOnly madrileno.sourcechecks.*"  # source checks
 sbt coverageAll                       # full run under coverage instrumentation + HTML report
 ```
 
-Use `testFull` when every suite must actually run (CI, coverage, a fresh checkout). Under sbt 2, `test` is incremental (testQuick-like) and caches its results in a global store (`~/.cache/sbt`); on a warm cache it can skip suites — or all of them — and still report success. The OpenAPI spec does not shrink with it: each run merges the suites that ran into a persistent store and regenerates from the whole store, so `test` and `testOnly <pattern>` leave the contract complete. The one case `test` cannot fix is an empty store — a fresh checkout with a warm cache, or right after `baklavaClean` — where it may run nothing; run `testFull` once then.
+Use `testFull` when every suite must actually run (CI, coverage, a fresh checkout). Under sbt 2, `test` is incremental (testQuick-like) and caches its results in a global store (`~/.cache/sbt`); on a warm cache it can skip suites, or all of them, and still report success. What that means for the generated contract is in [dev-workflow.md](dev-workflow.md).
 
 ### Tests run in a JVM of their own
 

@@ -144,7 +144,14 @@ In dev (`app.environment = "dev"` in config), the app serves the same artifacts 
 
 If the dev URLs return empty, run `sbt testFull` once to generate the artifacts; they live in `target/`, not in git. From then on every test run keeps them current — `test` and `testOnly` replace the entries of the suites that ran and keep the rest (see [dev-workflow.md](dev-workflow.md)).
 
-The contract is only as complete as the specs: an error code that a router can answer with but no spec case produces never reaches the OpenAPI spec or the generated clients, which switch exhaustively on the declared codes. `sbt Test/verifyErrorCodes` (part of `verifyAll` and CI, run after `testFull`) compares every `error(<status>, "<code>", …)` call in `src/main` with the `result:<code>` types in the generated spec and fails on any code the specs never exercise. When you add an `error(...)` branch, add a spec case that reaches it.
+The contract is only as complete as the specs: a route that no router spec calls, or an error code that no spec case gets, never reaches the OpenAPI spec or the generated clients, which switch exhaustively on the declared codes. `sbt Test/verifyContract` (part of `verifyAll` and CI, run after `testFull`) reads the routes and the `error(<status>, "<code>", …)` calls in `src/main` and compares them with the generated spec. It fails on:
+
+- a route or an error code that isn't in the spec. Add a router spec case that reaches it.
+- a route whose method or path it can't read. Write both as directives of the route, `(get & path("auctions" / JavaUUID.as[AuctionId]))`, or nest them; a path kept in a `val` can't be compared.
+- an error code that isn't a kebab-case string literal. A helper that answers with different codes takes the whole `error(...)` as a parameter, not its code.
+- an operation in the spec that no router declares. Test runs keep the entries of specs that are gone, so after deleting a route run `sbt baklavaClean testFull`.
+
+Routes are compared without their first segment (`v1` or `admin`), which `ApplicationLoader` adds. A route that isn't part of the API, such as a page for operators, goes in `routesLeftOut` in `VerifyContract.scala` with the reason, and a code that no spec can get goes in `codesLeftOut`. An entry that is no longer needed fails the task too.
 
 ## Admin endpoints
 

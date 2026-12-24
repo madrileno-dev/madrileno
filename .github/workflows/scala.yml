@@ -47,7 +47,7 @@ jobs:
         cache: 'sbt'
     - uses: sbt/setup-sbt@v1
     - name: Compile and test with coverage
-      run: sbt "coverage; compile; testFull; coverageReport; Test/verifyErrorCodes; shutdown"
+      run: sbt "coverage; compile; testFull; coverageReport; Test/verifyContract; shutdown"
     - name: Summarize coverage
       if: success() || failure()
       run: |
