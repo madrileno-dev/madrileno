@@ -195,5 +195,10 @@ class TableColumnsSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with
       IO(mismatches(matching.map(column => column.copy(nullable = column.nullable.map(!_)))))
         .asserting(_ shouldBe List("item.id: the column is nullable, the codec has no .opt", "item.note: the codec has .opt, the column is NOT NULL"))
     }
+
+    "leave a second reading of a NOT NULL column alone, as an outer join needs one with .opt" in {
+      val joined = DeclaredColumn("item", "id", List("uuid"), nullable = true, mapped = false)
+      IO(TableColumns.mismatches(joined :: declared, matching)).asserting(_ shouldBe Nil)
+    }
   }
 }

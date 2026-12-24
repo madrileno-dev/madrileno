@@ -110,9 +110,10 @@ private[sourcechecks] object TableColumns {
       case Some(actual) =>
         val dataType =
           Option.when(declared.types != List(actual.dataType))(s"the codec is ${declared.types.mkString(", ")}, the column is ${actual.dataType}")
-        val nulls = actual.nullable.filter(_ != declared.nullable).map {
-          case true  => "the column is nullable, the codec has no .opt"
-          case false => "the codec has .opt, the column is NOT NULL"
+        val nulls = (actual.nullable, declared.nullable) match {
+          case (Some(true), false)                    => Some("the column is nullable, the codec has no .opt")
+          case (Some(false), true) if declared.mapped => Some("the codec has .opt, the column is NOT NULL")
+          case _                                      => None
         }
         val values = actual.listedValues.filterNot(declared.reads).map(value => s"the constraint allows '$value', which the codec can't read")
         dataType.toList ++ nulls ++ (if (dataType.isEmpty) values else Nil)
