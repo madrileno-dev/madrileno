@@ -1,7 +1,7 @@
 package madrileno.healthcheck.routers.dto
 
 import io.scalaland.chimney.dsl.*
-import madrileno.main.{AppConfig, Environment}
+import madrileno.utils.config.{AppConfig, Environment}
 import madrileno.utils.json.JsonProtocol.*
 
 final case class HealthCheckDto(

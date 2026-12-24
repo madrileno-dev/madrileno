@@ -3,6 +3,7 @@ package madrileno.main
 import cats.effect.unsafe.implicits.global
 import com.typesafe.config.{ConfigFactory, ConfigResolveOptions}
 import madrileno.main.StartupSecurityCheck.Credentials
+import madrileno.utils.config.Environment
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import pureconfig.ConfigSource
