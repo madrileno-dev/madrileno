@@ -270,11 +270,11 @@ private[task] class SchedulerRepository(
       case Left(failure) => unreadableTask(row, failure)
     }
 
-  private def unreadableTask(row: TaskRow, failure: DecodingFailure): Task[Json] =
+  private def unreadableTask(row: TaskRow, failure: DecodingFailure): Task[Unit] =
     Task(
       taskInstance = row.taskInstance,
-      descriptor = TaskDescriptor[Json](row.taskName),
-      payload = row.taskData,
+      descriptor = TaskDescriptor[Unit](row.taskName),
+      payload = (),
       execution = _ => IO.raiseError(UnreadableTaskPayload(failure.pathToRootString.filter(_.nonEmpty).getOrElse("the top level"))),
       version = row.version,
       priority = row.priority,
