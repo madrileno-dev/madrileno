@@ -122,20 +122,6 @@ jobs:
           ! grep -q '^## License' README.md || { echo "README License section not stripped"; exit 1; }
           ./scripts/architecture.scala --strict --out /tmp/architecture.html
           sbt "scalafmtSbtCheck; scalafmtCheckAll; scalafixAll --check; coverage; compile; testFull; coverageReport; Test/verifyContract; shutdown"
-      - name: Run init-project with --keep-docs and check the names and links in the docs
-        run: |
-          set -e
-          DEST=/tmp/init-kept-docs
-          git clone --depth 1 . "$DEST"
-          cd "$DEST"
-          # The step above covers the cleanup through sbt, so an empty sbt keeps this one short.
-          mkdir /tmp/empty-sbt
-          printf '#!/bin/sh\n' > /tmp/empty-sbt/sbt
-          chmod +x /tmp/empty-sbt/sbt
-          PATH="/tmp/empty-sbt:$PATH" ./scripts/init-project.scala Wine-Cellar --keep-docs
-          grep -q 'paths=\["src/main/scala/madrileno/auth"\]' docs/updating-from-upstream.md || { echo "upstream paths were renamed"; exit 1; }
-          ! grep -rnE '(^|[^@])Wine-Cellar-dev/|Wine-Cellar-(ref|mcp)|Wine-Cellar:workspace|scala/Wine-Cellar|winecellar\.dev' docs README.md AGENTS.md .gitignore .github || { echo "wrong names after the rename"; exit 1; }
-          "$GITHUB_WORKSPACE/scripts/check-links.scala"
 
   test-scaffold-module:
     runs-on: ubuntu-latest

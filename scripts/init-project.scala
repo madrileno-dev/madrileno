@@ -243,11 +243,13 @@ object InitProject {
 
     // Auction surgery leaves orphaned imports (e.g., `utils.imaging.*`, `utils.storage.StorageKey`,
     // `org.http4s.MediaType`) in shared files like TestData.scala. scalafix's RemoveUnused +
-    // OrganizeImports.removeUnused clears them. Two passes because removing one import can
-    // make another unused (cascading). One-time cost on init; bundling it here means the user
-    // gets a green `sbt testFull` on the very next command. The formatter runs last, because
+    // OrganizeImports.removeUnused clears them. One-time cost on init; bundling it here means the user
+    // gets a green `sbt testFull` on the very next command. The formatter runs after it, because
     // removed blocks and a name of another length move alignment and line breaks.
-    val cleanup = "scalafixAll; scalafixAll; scalafmtSbt; scalafmtAll"
+    // When Scala 3.9.0 recompiles a few files on their own, it can write wrong positions to their
+    // SemanticDB, and scalafix then rewrites the wrong imports. So scalafix runs once, on a full
+    // compile, and `clean` makes the project's next compile a full one too.
+    val cleanup = "scalafixAll; scalafmtSbt; scalafmtAll; clean"
     println("Cleaning up auction-leftover imports and formatting (this takes a minute on first run)...")
     val cleaned =
       try
@@ -270,6 +272,8 @@ object InitProject {
       if (docsDeleted) s"$upstreamWeb/blob/$sha/docs/mcp.md"
       else "docs/mcp.md"
     println(s"  ./scripts/mcp-server.scala &           # optional — start the docs/source MCP for Claude (see $mcpDocLink)")
+
+    if (!cleaned) sys.exit(1)
   }
 
   private def guarded(body: => Unit): Unit =
