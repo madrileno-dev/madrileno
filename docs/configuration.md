@@ -115,7 +115,7 @@ Need a type pureconfig doesn't ship a reader for? Define a `ConfigReader[T]` and
 The convention is: **load close to where the config is used.** The shape of which-class-loads-which-config falls out of that:
 
 - `Main` loads anything required to construct resources before `ApplicationLoader` (`AppConfig`, `PgConfig`, `SchedulerConfig`, `StorageConfig`). These shape what gets wired before module code runs.
-- `ApplicationLoader` loads things that *every module* might want (`HttpConfig`, `AppConfig` again, `AdminConfig`, `MailerConfig`).
+- `ApplicationLoader` loads things that *every module* might want (`HttpConfig`, `AppConfig` again, `AdminConfig`, `MailerConfig`). A config class that modules name, like `AppConfig`, lives in `utils.config`: modules don't import from `main`.
 - A module loads its own slice (`AuthModule` reads `jwt`, `firebase`, `dev-auth`, and `oidc`).
 
 `AuthModule`'s example:

@@ -2,7 +2,7 @@ package madrileno.utils.http
 
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
-import madrileno.main.Environment
+import madrileno.utils.config.Environment
 import org.http4s.implicits.*
 import org.http4s.{Header, HttpApp, Method, Request, Response, Status}
 import org.scalatest.matchers.should.Matchers

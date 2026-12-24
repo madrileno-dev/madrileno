@@ -252,6 +252,7 @@ Specs in `madrileno.sourcechecks` read the project's own Scala files instead of 
 | `ProviderContributionsSpec` | a module's `route`, `recurringTasks`, `lifecycles` or other provider member that doesn't call the same member of `super`, which drops what the modules mixed in earlier contribute (see [module-anatomy.md](module-anatomy.md)) |
 | `PersistedEnumsSpec` | a column stored with `text.asEnum[X]` whose `CHECK` constraint is missing or lists other values than the cases of `X`, or an `asEnum` outside a column (see [database.md](database.md)) |
 | `QualifiedNamesSpec` | a name written out from its top-level package, like `java.time.Instant.now()`, in main or test sources |
+| `ModuleBoundariesSpec` | a module importing from `main`, `utils` importing from a module or from `main`, a layer importing from the package of its own module trait |
 | `AgentInstructionsSpec` | a skill whose name isn't its folder or lacks the `backend-` prefix, a doc a skill names that doesn't exist, `AGENTS.md` and `.agents/skills/` listing different skills, a missing `.claude/skills` link (see [ai-assisted-dev.md](ai-assisted-dev.md#skills)) |
 
 `QualifiedNamesSpec` counts a name written from a top-level package down to a class or object. The top-level packages are `java`, `javax`, `scala`, the project's own and the first segment of every top-level import. It leaves alone:
@@ -259,7 +260,9 @@ Specs in `madrileno.sourcechecks` read the project's own Scala files instead of 
 - a name qualified by an imported package (`mutable.ListBuffer` after `import scala.collection.mutable`), and a package path that reaches no class (`fs2.text.utf8.decode`)
 - a name whose short form is already taken: by Scala (`java.lang.Long`, `java.util.Map`), by the file's own definitions (`JsonProtocol` aliases `io.circe.Encoder` as `Encoder`), or by an import of a different class with the same name
 
-Each check keeps an `exemptions` list at the top of its spec. `Exemption("<path from the project root>", "<member>", "<reason>")` covers every finding in that member, and the spec fails when an exemption no longer covers anything. The member is the class or object and its outermost `def` or `val`, like `SchedulerRepository.reschedule`, exactly as the failure prints it.
+`ModuleBoundariesSpec` reads imports, which `QualifiedNamesSpec` makes the only way to name something from another package. A type that is only inferred, never named, passes unseen. The platform may name one module type, `AuthContext`: the route providers pass it to every authenticated route, and it stays in `auth` because each project adds its own fields to it. `platformContracts` in the spec lists it.
+
+Each check keeps an `exemptions` list at the top of its spec. `Exemption("<path from the project root>", "<member>", "<reason>")` covers every finding in that member, and the spec fails when an exemption no longer covers anything. The member is the class or object and its outermost `def` or `val`, like `SchedulerRepository.reschedule`, exactly as the failure prints it; for an import at the top of a file it is `imports`.
 
 ## Shared Test Infrastructure
 
