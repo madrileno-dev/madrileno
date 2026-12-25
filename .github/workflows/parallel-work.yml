@@ -15,6 +15,7 @@ on:
       - "scripts/feature.scala"
       - "scripts/feature/**"
       - "scripts/init-project.scala"
+      - "scripts/init/**"
       - "docker-compose.yml"
       - ".env.sample"
       - ".github/workflows/parallel-work.yml"

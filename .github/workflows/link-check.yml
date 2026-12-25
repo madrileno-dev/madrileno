@@ -8,12 +8,16 @@ on:
     paths:
       - "**/*.md"
       - "scripts/check-links.scala"
+      - "scripts/init-project.scala"
+      - "scripts/init/**"
       - ".github/workflows/link-check.yml"
   push:
     branches: [ "main" ]
     paths:
       - "**/*.md"
       - "scripts/check-links.scala"
+      - "scripts/init-project.scala"
+      - "scripts/init/**"
 
 jobs:
   check-links:
@@ -25,3 +29,19 @@ jobs:
           jvm: "" # keep JAVA_HOME as it is; the default replaces it with Java 17
       - name: Validate markdown links
         run: ./scripts/check-links.scala
+      - name: Check the names and links in the docs of a project that keeps them
+        run: |
+          set -e
+          DEST=/tmp/init-kept-docs
+          git clone --depth 1 . "$DEST"
+          cd "$DEST"
+          # Script tests cover the cleanup through sbt, so an empty sbt keeps this short.
+          mkdir /tmp/empty-sbt
+          printf '#!/bin/sh\n' > /tmp/empty-sbt/sbt
+          chmod +x /tmp/empty-sbt/sbt
+          PATH="/tmp/empty-sbt:$PATH" ./scripts/init-project.scala Wine-Cellar --keep-docs
+          for doc in mcp updating-from-upstream; do
+            grep -q 'paths=\["src/main/scala/madrileno/auth"\]' "docs/$doc.md" || { echo "docs/$doc.md: upstream paths were renamed"; exit 1; }
+          done
+          ! grep -rnE '(^|[^@])Wine-Cellar-dev/|Wine-Cellar-(ref|mcp)|Wine-Cellar:workspace|scala/Wine-Cellar|winecellar\.dev' docs README.md AGENTS.md .gitignore .github || { echo "wrong names after the rename"; exit 1; }
+          "$GITHUB_WORKSPACE/scripts/check-links.scala"

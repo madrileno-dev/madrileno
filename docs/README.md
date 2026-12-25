@@ -4,6 +4,8 @@ Reference material for working on Madrileno. The root [`README.md`](../README.md
 
 Skim the **Start here** path on day one. Reach for the rest by topic.
 
+Many examples come from the auction demo. `init-project.scala` removes it from your project, but its source stays in the template: [`auction`](https://github.com/madrileno-dev/madrileno/tree/main/src/main/scala/madrileno/auction).
+
 ## Start here
 
 - [`../README.md`](../README.md) — Quick Start: dev stack, `.env`, migrations, `~reStart` or `./scripts/app.scala start`.

@@ -28,11 +28,12 @@ What it does, in order:
 4. **Rewrites file contents** under every text file outside `.git`, `target`, IDE caches, `node_modules`, and `scripts/`:
    - Drops blocks bracketed by `// scripts:auction-block-start` / `// scripts:auction-block-end` — auction-coupled fragments in test support that can't be deleted as whole files (today: two in `TestData.scala`, one in `TestApplicationLoader.scala`, one in `SchedulerAdminRouterSpec.scala`, one in `OutboxWiringSpec.scala`). The markers must occupy their own line — inline mentions in prose are ignored.
    - Drops `import madrileno.auction.*` lines and `with AuctionModule` lines from the loaders' `extends` chains.
-   - Renames `madrileno.<X>` package references to `<package>.<X>`.
-   - Renames standalone `madrileno` to `<project-name>` (HOCON `app.name`, `OTEL_SERVICE_NAME`, `PG_DATABASE`, `MAILER_FROM_ADDRESS`, README/doc references, etc.). The stack's name in `docker-compose.yml` gets it in lower case, which Compose requires.
-   - **Skips `docs/mcp.md`** — that file documents the MCP system itself; its `madrileno_*` tool names, the upstream repo URL, and the upstream path examples are intentional and must not be renamed.
+   - Renames `madrileno.<X>` package references to `<package>.<X>`, and the `scala/madrileno` source directory in paths to `scala/<package>`.
+   - Renames standalone `madrileno` to `<project-name>` (HOCON `app.name`, `OTEL_SERVICE_NAME`, `PG_DATABASE`, `S3_BUCKET`, README/doc references, etc.). The stack's name in `docker-compose.yml` and the bucket's in `S3_BUCKET` get it in lower case, which Compose and S3 require.
+   - **Keeps the template's own names**: links to its GitHub repositories and website, `.madrileno-ref`, `.madrileno-mcp/` and the `madrileno_*` tools.
+   - **Skips `docs/mcp.md` and `docs/updating-from-upstream.md`**: they describe the template and its MCP server, so the repo URL and the paths in their examples are upstream ones.
 5. **Renames the source directories** — `src/{main,test}/scala/madrileno/` → `src/{main,test}/scala/<package>/`.
-6. **Writes `.madrileno-ref`** with the upstream URL (derived from `git remote get-url origin`, falling back to the canonical madrileno URL) + the sha resolved at step 1. The MCP server reads this to anchor every tool call to a specific upstream commit. Commit it — your collaborators (and Claude) benefit from a shared pin.
+6. **Writes `.madrileno-ref`** with the upstream URL (derived from `git remote get-url origin`, falling back to the canonical Madrileño URL) + the sha resolved at step 1. The MCP server reads this to anchor every tool call to a specific upstream commit. Commit it — your collaborators (and Claude) benefit from a shared pin.
 7. **Updates `.gitignore`** — makes sure `.madrileno-ref` is whitelisted (the template's `.gitignore` already whitelists it; an older or hand-edited one may not, and its blanket `.*` rule would hide the pin) and adds `.madrileno-mcp/` (the shadow clone the MCP server keeps for serving docs/source).
 8. **Deletes `docs/`** unless `--keep-docs`. The MCP server serves docs on demand from the pinned ref; most projects don't need them in-tree.
 9. **Rewrites `docs/<X>` link targets** across every `*.md` in the project tree (outside `.git`, `target`, IDE caches, `node_modules`, `scripts/`) to point at upstream at the pinned sha (e.g. README's reference-section links become `https://github.com/madrileno-dev/madrileno/blob/<sha>/docs/<X>`). Matches any link target starting with `docs/` — `.md`, images, anything. Only runs when docs were deleted, so the links stay clickable. Under `--keep-docs` the links stay local.
@@ -44,9 +45,9 @@ cp .env.sample .env
 sbt testFull
 ```
 
-The init script runs `sbt 'scalafixAll; scalafixAll'` itself before printing the next-steps, because the auction surgery leaves a pile of imports that were used only by the now-deleted methods (e.g. `org.http4s.MediaType`, `madrileno.utils.imaging.*`). Two passes because removing one import can free another. If that step fails (e.g., `sbt` not on PATH), re-run it manually before `sbt testFull`.
+The init script runs `sbt 'clean; scalafixAll; clean; scalafixAll; scalafmtSbt; scalafmtAll; clean'` itself before printing the next-steps, because the auction surgery leaves a pile of imports that were used only by the now-deleted methods (e.g. `org.http4s.MediaType`, `madrileno.utils.imaging.*`). Two passes because removing one import can free another. The formatter runs after them: removed blocks and a name of another length move alignment and line breaks, and the project's own CI checks the format. Each `clean` makes the next compile a full one, because scalafix can rewrite the wrong imports after a partial one. If that step fails (e.g., `sbt` not on PATH), the script says so and exits `1`; run the command yourself before `sbt testFull`.
 
-If anything's off, `git checkout .` reverts.
+If anything's off, `git checkout . && git clean -fd` reverts. It also deletes files of your own that you haven't committed.
 
 ### About the marker convention
 
@@ -57,9 +58,10 @@ Adding a new auction-coupled block elsewhere? Bracket it with the same markers a
 ### What it doesn't do
 
 - Doesn't touch your git working tree (no `git add` / `git commit`). Run `git status` after, review, commit yourself.
-- Doesn't run `sbt compile`. The compiler is the safety net; running it is your call. (It *does* run `sbt scalafixAll` twice, to clear orphaned imports from the auction surgery — see above.)
+- Doesn't run `sbt compile`. The compiler is the safety net; running it is your call. (It *does* run scalafix and the formatter through sbt — see above.)
+- Doesn't replace the auction examples in the docs it keeps. They still explain the patterns; [docs/README.md](README.md) links to the demo's source.
 - Doesn't rewrite prose. Surviving doc files (under `--keep-docs`) get the `madrileno` → `<name>` substitution, but `README.md`, badges, and any project-specific marketing copy are yours to rewrite. Same for `docs/architecture.md`-style "why we did X" notes — they describe the template's reasoning and might or might not match your own.
-- Doesn't delete itself. Once you're done renaming, `rm scripts/init-project.scala` (and this doc, if you want) — the template baggage is yours to keep or trim.
+- Doesn't delete itself. Once you're done renaming, `rm -r scripts/init-project.scala scripts/init` (and this doc, if you want) — the template baggage is yours to keep or trim.
 
 ## `scaffold-module.scala`
 
@@ -457,13 +459,13 @@ Exit codes: 0 written or up to date, 1 `check` found the root out of date, 2 not
 
 The repo ships six GitHub Actions. `.github/workflows/scala.yml` is the project's own CI (a `lint` job for format check and scalafix, a `build` job for compile and test) — kept on init like any other project file. The other five are **template-internal**: they validate template content and are deleted by `init-project.scala` (along with `scripts/check-links.scala`, which only the link-check workflow uses):
 
-- **`.github/workflows/link-check.yml`** — runs `scripts/check-links.scala` on PRs touching markdown. The script walks every `.md`, extracts `[text](target)` links, verifies internal targets exist (relative paths + `#anchor` heading slugs). Externals + `mailto:` / `tel:` are skipped. Code spans + fenced blocks are stripped first so Scala signatures inside code samples don't trip the regex.
-- **`.github/workflows/script-tests.yml`** — runs on PRs touching `scripts/` or `src/main/`, since the init, scaffold and architecture checks depend on the app's code too. Six jobs:
+- **`.github/workflows/link-check.yml`** — runs `scripts/check-links.scala` on PRs touching markdown. The script walks every `.md`, extracts `[text](target)` links, verifies internal targets exist (relative paths + `#anchor` heading slugs). Externals + `mailto:` / `tel:` are skipped. Code spans + fenced blocks are stripped first so Scala signatures inside code samples don't trip the regex. It then makes a project with `init-project.scala --keep-docs` and checks the names and links in the docs it keeps.
+- **`.github/workflows/script-tests.yml`** — runs on PRs touching `scripts/`, `src/` or the build and formatter settings, since the init, scaffold and architecture checks depend on the app's code too, and the blocks that init removes are in the tests. Six jobs:
   - `compile-scripts` — checks that everything under `scripts/` is formatted with the project's scalafmt config, then compiles every `scripts/*.scala` and runs it with `--help`, which catches dependency drift and a broken entry point. Two module templates are excluded in `.scalafmt.conf`, since a placeholder followed by `:` makes them unparseable as Scala
   - `test-architecture` — runs the architecture map's unit tests, then `./scripts/architecture.scala --strict` on the template, which fails on any warning or unclassified item
   - `test-app-launcher` — runs the unit tests of the launcher and of `feature.scala`: `scala-cli test scripts/app.scala`, `scala-cli test scripts/feature.scala`
   - `run-doctor` — smoke-runs `scripts/doctor.scala`, accepts exit `0` or `1` (CI has no dev stack so doctor's "checks failed" exit is expected; anything else is a real crash)
-  - `test-init-project` — `git clone`s the repo into a temp dir, runs `./scripts/init-project.scala wine-cellar`, asserts the rename / auction-drop / workflow-cleanup happened, runs `./scripts/architecture.scala --strict` on the result, then `sbt compile`s
+  - `test-init-project` — `git clone`s the repo into a temp dir, runs `./scripts/init-project.scala Garage-CRM-Backend`, asserts the rename / auction-drop / workflow-cleanup happened, runs `./scripts/architecture.scala --strict` on the result, then the format check, scalafix, the tests and the contract check that the project's own CI runs. Also runs the unit tests of the rename, `scala-cli test scripts/init-project.scala`
   - `test-scaffold-module` — same shape, runs `./scripts/scaffold-module.scala Wine wines`, asserts generated files exist + `WineModule` is wired into `ApplicationLoader`, then `sbt compile`s
 - **`.github/workflows/workspace.yml`** — on PRs touching `workspace.scala`, `scripts/workspace/` or `.agents/`, and nightly: runs the generator's unit tests, clones the web and mobile apps' `main` next to the checkout, runs `generate` and `check`, and fails unless both apps are in the generated table. Nightly, because a change in either app can break the workspace without a PR here.
 - **`.github/workflows/parallel-work.yml`** — on PRs touching the launcher, `feature.scala`, `checkout/`, `init-project.scala`, `docker-compose.yml` or `.env.sample`, and nightly: makes a project with `init-project`, runs its main checkout and a git worktree side by side on one Postgres, checks what is refused and what `migrate --reset` accepts, then removes the worktree and prunes its database. It also runs the launcher's tests that need a real Postgres.
@@ -473,7 +475,7 @@ All workflows verify template content (our docs, our scripts). A forked project 
 
 ## File layout
 
-- `init-project.scala` — standalone, no companion files
+- `init-project.scala` + `init/` — the script + the rename rules and their tests
 - `scaffold-module.scala` + `templates/module/` — generator + templates
 - `dev-console.scala` — wrapper. The REPL predef is embedded as a string inside the wrapper (top of the file), written to a temp file at launch and passed to scala-cli's REPL. One file, at the cost of no syntax highlighting on the predef section in most editors.
 - `doctor.scala` — includes `checkout/` for the port and database checks and `workspace/` for the workspace check
