@@ -7,7 +7,7 @@ import madrileno.auth.domain.{ExternalAuthToken, Provider, VerifiedExternalToken
 import java.security.interfaces.RSAPublicKey
 import java.time.Instant
 
-class FirebaseService(projectId: String, keyResolver: String => IO[RSAPublicKey]) extends ExternalAuthVerifier {
+class FirebaseService(projectId: String, keyResolver: String => IO[Option[RSAPublicKey]]) extends ExternalAuthVerifier {
   private val leewaySeconds: Long = 30L
   private val verifier            =
     new Rs256TokenVerifier(

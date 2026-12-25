@@ -28,6 +28,8 @@ class AuthRouter(authenticationService: AuthenticationService, override protecte
     case AuthOutcome.UserBlocked            => error(Locked, "user-blocked", "User is blocked")
     case AuthOutcome.InvalidToken           => error(Unauthorized, "invalid-token", invalidToken)
     case AuthOutcome.ProviderUnavailable    => providerUnavailable
+    case AuthOutcome.ProviderUnreachable    =>
+      error(ServiceUnavailable, "provider-unreachable", "The sign-in provider can't be reached right now, try again later")
   }
 
   val routes: Route = noStore {

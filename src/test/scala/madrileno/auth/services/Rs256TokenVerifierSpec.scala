@@ -4,11 +4,12 @@ import cats.effect.IO
 import cats.effect.testing.scalatest.AsyncIOSpec
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
-import madrileno.auth.domain.{ExternalAuthToken, Provider, ProviderUserId}
+import madrileno.auth.domain.{ExternalAuthToken, ExternalProfile, Provider, ProviderUserId}
 import madrileno.user.domain.{EmailAddress, FullName}
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
 
+import java.io.IOException
 import java.security.KeyPairGenerator
 import java.security.interfaces.{RSAPrivateKey, RSAPublicKey}
 import java.time.Instant
@@ -34,13 +35,13 @@ class Rs256TokenVerifierSpec extends AsyncWordSpec with AsyncIOSpec with Matcher
     (pub, priv)
   }
 
-  private val constantResolver: String => IO[RSAPublicKey] = _ => IO.pure(publicKey)
-  private val defaultAlgorithm                             = Algorithm.RSA256(publicKey, privateKey)
+  private val constantResolver: String => IO[Option[RSAPublicKey]] = _ => IO.pure(Some(publicKey))
+  private val defaultAlgorithm                                     = Algorithm.RSA256(publicKey, privateKey)
 
   private def verifier(
     iss: String = issuer,
     aud: Set[String] = Set(audience),
-    resolver: String => IO[RSAPublicKey] = constantResolver
+    resolver: String => IO[Option[RSAPublicKey]] = constantResolver
   ): Rs256TokenVerifier =
     new Rs256TokenVerifier(providerName, iss, aud, resolver)
 
@@ -92,6 +93,11 @@ class Rs256TokenVerifierSpec extends AsyncWordSpec with AsyncIOSpec with Matcher
           v.profile.emailVerified shouldBe true
         case Left(t) => fail(s"expected Right, got Left($t)")
       }
+    }
+
+    "leave out optional claims it can't use instead of refusing the login" in {
+      val token = signedToken(name = Some(" "), email = Some("no-address"), emailVerified = Some(true), picture = Some("not a url"))
+      verifier().verifyToken(token).asserting(_.map(_.profile) shouldBe Right(ExternalProfile(None, None, emailVerified = false, None)))
     }
 
     "default email_verified to false when the claim is absent" in {
@@ -168,9 +174,23 @@ class Rs256TokenVerifierSpec extends AsyncWordSpec with AsyncIOSpec with Matcher
       verifier().verifyToken(token).asserting(_.isLeft shouldBe true)
     }
 
-    "surface the key resolver failure when the kid is unknown" in {
-      val resolver: String => IO[RSAPublicKey] = _ => IO.raiseError(new IllegalArgumentException("unknown kid"))
-      verifier(resolver = resolver).verifyToken(signedToken()).asserting(_.isLeft shouldBe true)
+    "reject a token whose signing key is unknown" in {
+      verifier(resolver = _ => IO.none)
+        .verifyToken(signedToken())
+        .asserting(_.left.map(_.getMessage) shouldBe Left("test ID token: unknown signing key id 'test-kid'"))
+    }
+
+    "raise, not reject the token, when the signing key can't be looked up" in {
+      verifier(resolver = _ => IO.raiseError(new IOException("connection reset")))
+        .verifyToken(signedToken())
+        .attempt
+        .asserting(_.left.map(_.getMessage) shouldBe Left("connection reset"))
+    }
+
+    "reject a malformed token without looking up a key" in {
+      verifier(resolver = _ => IO.raiseError(new IOException("not reached")))
+        .verifyToken(ExternalAuthToken("not-a-jwt"))
+        .asserting(_.isLeft shouldBe true)
     }
   }
 }
