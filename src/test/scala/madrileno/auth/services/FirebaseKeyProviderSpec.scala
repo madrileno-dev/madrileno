@@ -54,7 +54,7 @@ class FirebaseKeyProviderSpec extends AsyncWordSpec with AsyncIOSpec with Matche
         calls <- Ref.of[IO, Int](0)
         provider = new FirebaseKeyProvider(backend(calls, certsJson("kid-a", "kid-b")))
         key <- provider.keyFor("kid-b")
-      } yield key.getAlgorithm shouldBe "RSA"
+      } yield key.map(_.getAlgorithm) shouldBe Some("RSA")
     }
 
     "serve subsequent lookups from the cache while Cache-Control max-age is in effect" in {
@@ -78,18 +78,22 @@ class FirebaseKeyProviderSpec extends AsyncWordSpec with AsyncIOSpec with Matche
       } yield n shouldBe 2
     }
 
-    "fail with the kid in the message when it is not in the fetched set" in {
+    "find nothing when the kid is not in the fetched set" in {
       for {
         calls <- Ref.of[IO, Int](0)
         provider = new FirebaseKeyProvider(backend(calls, certsJson("kid-a")))
-        result <- provider.keyFor("kid-zzz").attempt
-      } yield result.left.map(_.getMessage) shouldBe Left("unknown Firebase signing key id 'kid-zzz'")
+        result <- provider.keyFor("kid-zzz")
+      } yield result shouldBe None
     }
 
-    "surface an HTTP failure from the certificate endpoint" in {
-      val failing = WebSocketStreamBackendStub[IO, Fs2Streams[IO]](new CatsMonadAsyncError[IO]()).whenAnyRequest
-        .thenRespondF(_ => IO.pure(ResponseStub.adjust("nope", StatusCode.ServiceUnavailable)))
-      new FirebaseKeyProvider(failing).keyFor("kid-a").attempt.asserting(_.isLeft shouldBe true)
+    "raise when the certificate endpoint keeps failing, after two more tries" in {
+      for {
+        calls <- Ref.of[IO, Int](0)
+        failing = WebSocketStreamBackendStub[IO, Fs2Streams[IO]](new CatsMonadAsyncError[IO]()).whenAnyRequest
+                    .thenRespondF(_ => calls.update(_ + 1).as(ResponseStub.adjust("nope", StatusCode.ServiceUnavailable)))
+        raised <- new FirebaseKeyProvider(failing).keyFor("kid-a").attempt
+        n      <- calls.get
+      } yield (raised.isLeft, n) shouldBe (true, 3)
     }
   }
 }

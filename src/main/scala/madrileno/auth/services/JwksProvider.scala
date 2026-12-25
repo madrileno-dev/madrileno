@@ -4,8 +4,7 @@ import cats.effect.{IO, Ref}
 import io.circe.Codec
 import madrileno.utils.cache.CacheRuntime
 import sttp.capabilities.fs2.Fs2Streams
-import sttp.client4.circe.*
-import sttp.client4.{WebSocketStreamBackend, basicRequest}
+import sttp.client4.WebSocketStreamBackend
 import sttp.model.Uri
 
 import java.math.BigInteger
@@ -24,18 +23,11 @@ final class JwksProvider(
   private val cache    = cacheRuntime.expiring[Unit, Map[String, RSAPublicKey]](expireAfterWrite = 1.hour, maxSize = 1)
   private val uriCache = Ref.unsafe[IO, Option[Uri]](None)
 
-  def keyFor(keyId: String): IO[RSAPublicKey] =
+  def keyFor(keyId: String): IO[Option[RSAPublicKey]] =
     cache.get(()).flatMap {
-      case Some(keys) =>
-        IO.fromOption(keys.get(keyId))(unknownKid(keyId))
-      case None =>
-        fetchJwks
-          .flatTap(keys => cache.put((), keys))
-          .flatMap(keys => IO.fromOption(keys.get(keyId))(unknownKid(keyId)))
+      case Some(keys) => IO.pure(keys.get(keyId))
+      case None       => fetchJwks.flatTap(keys => cache.put((), keys)).map(_.get(keyId))
     }
-
-  private def unknownKid(keyId: String): Throwable =
-    new IllegalArgumentException(s"unknown JWKS key id '$keyId'")
 
   private def resolveUri: IO[Uri] =
     uriCache.get.flatMap {
@@ -44,14 +36,11 @@ final class JwksProvider(
     }
 
   private def fetchJwks: IO[Map[String, RSAPublicKey]] =
-    resolveUri.flatMap { uri =>
-      basicRequest.get(uri).response(asJson[JwksDocument]).send(http).flatMap { response =>
-        response.body match {
-          case Right(document) => parseKeys(document.keys)
-          case Left(error)     => IO.raiseError(error)
-        }
-      }
-    }
+    for {
+      uri           <- resolveUri
+      (document, _) <- SigningKeyEndpoint.get[JwksDocument](uri, http)
+      keys          <- parseKeys(document.keys)
+    } yield keys
 
   private def parseKeys(jwks: List[Jwk]): IO[Map[String, RSAPublicKey]] =
     IO.delay {

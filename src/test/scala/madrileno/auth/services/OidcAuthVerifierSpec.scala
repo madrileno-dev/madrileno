@@ -109,10 +109,10 @@ class OidcAuthVerifierSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
         backend  = routingBackend(calls) { case "/static-keys" => jwksJson("kid-1") }
         verifier = OidcAuthVerifier(provider, config(Some(s"$issuer/static-keys")), backend, TestCacheRuntime.unbounded)
         result <- verifier.verifyToken(signed("kid-other"))
-      } yield result.left.map(_.getMessage) shouldBe Left("unknown JWKS key id 'kid-other'")
+      } yield result.left.map(_.getMessage) shouldBe Left("example ID token: unknown signing key id 'kid-other'")
     }
 
-    "fail verification when discovery advertises a different issuer" in {
+    "raise, not reject the token, when discovery advertises a different issuer" in {
       for {
         calls <- Ref.of[IO, List[String]](Nil)
         backend = routingBackend(calls) {
@@ -120,35 +120,35 @@ class OidcAuthVerifierSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
                     case "/keys"                             => jwksJson("kid-1")
                   }
         verifier = OidcAuthVerifier(provider, config(None), backend, TestCacheRuntime.unbounded)
-        result <- verifier.verifyToken(signed("kid-1"))
-      } yield result.left.map(_.getMessage).left.toOption.getOrElse("") should include("issuer mismatch")
+        raised <- verifier.verifyToken(signed("kid-1")).attempt
+      } yield raised.left.map(_.getMessage).left.toOption.getOrElse("") should include("issuer mismatch")
     }
 
-    "fail verification when discovery returns an unparseable jwks_uri" in {
+    "raise, not reject the token, when discovery returns an unparseable jwks_uri" in {
       for {
         calls <- Ref.of[IO, List[String]](Nil)
         backend  = routingBackend(calls) { case "/.well-known/openid-configuration" => discoveryJson(issuer, "http://host:abc") }
         verifier = OidcAuthVerifier(provider, config(None), backend, TestCacheRuntime.unbounded)
-        result <- verifier.verifyToken(signed("kid-1"))
-      } yield result.left.map(_.getMessage).left.toOption.getOrElse("") should include("invalid jwks_uri")
+        raised <- verifier.verifyToken(signed("kid-1")).attempt
+      } yield raised.left.map(_.getMessage).left.toOption.getOrElse("") should include("invalid jwks_uri")
     }
 
-    "fail verification when the JWKS endpoint answers with an error" in {
+    "raise, not reject the token, when the JWKS endpoint answers with an error" in {
       for {
         calls <- Ref.of[IO, List[String]](Nil)
         backend  = routingBackend(calls) { case "/.well-known/openid-configuration" => discoveryJson(issuer, s"$issuer/keys") }
         verifier = OidcAuthVerifier(provider, config(None), backend, TestCacheRuntime.unbounded)
-        result <- verifier.verifyToken(signed("kid-1"))
-      } yield result.isLeft shouldBe true
+        raised <- verifier.verifyToken(signed("kid-1")).attempt
+      } yield raised.isLeft shouldBe true
     }
 
-    "refuse construction with an invalid configured jwks-uri" in {
+    "raise, not reject the token, when the configured jwks-uri is invalid" in {
       for {
         calls <- Ref.of[IO, List[String]](Nil)
         backend  = routingBackend(calls)(PartialFunction.empty)
         verifier = OidcAuthVerifier(provider, config(Some("http://host:abc")), backend, TestCacheRuntime.unbounded)
-        result <- verifier.verifyToken(signed("kid-1"))
-      } yield result.left.map(_.getMessage).left.toOption.getOrElse("") should include("invalid jwks-uri")
+        raised <- verifier.verifyToken(signed("kid-1")).attempt
+      } yield raised.left.map(_.getMessage).left.toOption.getOrElse("") should include("invalid jwks-uri")
     }
 
     "refuse an empty audience" in {

@@ -2,8 +2,7 @@ package madrileno.auth.services
 
 import cats.effect.{Clock, IO, Ref}
 import sttp.capabilities.fs2.Fs2Streams
-import sttp.client4.circe.*
-import sttp.client4.{UriContext, WebSocketStreamBackend, basicRequest}
+import sttp.client4.{UriContext, WebSocketStreamBackend}
 import sttp.model.Header
 
 import java.io.ByteArrayInputStream
@@ -19,33 +18,20 @@ final class FirebaseKeyProvider(http: WebSocketStreamBackend[IO, Fs2Streams[IO]]
   private val certsUri = uri"https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com"
   private val cache    = Ref.unsafe[IO, Option[CachedCerts]](None)
 
-  def keyFor(keyId: String): IO[RSAPublicKey] =
+  def keyFor(keyId: String): IO[Option[RSAPublicKey]] =
     Clock[IO].realTimeInstant.flatMap { now =>
       cache.get.flatMap {
-        case Some(cached) if cached.expiresAt.isAfter(now) =>
-          IO.fromOption(cached.keys.get(keyId))(unknownKid(keyId))
-        case _ =>
-          fetchCertificates
-            .flatTap(fresh => cache.set(Some(fresh)))
-            .flatMap(fresh => IO.fromOption(fresh.keys.get(keyId))(unknownKid(keyId)))
+        case Some(cached) if cached.expiresAt.isAfter(now) => IO.pure(cached.keys.get(keyId))
+        case _                                             => fetchCertificates.flatTap(fresh => cache.set(Some(fresh))).map(_.keys.get(keyId))
       }
     }
-
-  private def unknownKid(keyId: String): Throwable =
-    new IllegalArgumentException(s"unknown Firebase signing key id '$keyId'")
 
   private def fetchCertificates: IO[CachedCerts] =
-    basicRequest.get(certsUri).response(asJson[Map[String, String]]).send(http).flatMap { response =>
-      response.body match {
-        case Right(pemByKid) =>
-          for {
-            keys      <- parseCertificates(pemByKid)
-            fetchedAt <- Clock[IO].realTimeInstant
-          } yield CachedCerts(fetchedAt.plusSeconds(extractMaxAge(response.headers)), keys)
-        case Left(error) =>
-          IO.raiseError(error)
-      }
-    }
+    for {
+      (pemByKid, headers) <- SigningKeyEndpoint.get[Map[String, String]](certsUri, http)
+      keys                <- parseCertificates(pemByKid)
+      fetchedAt           <- Clock[IO].realTimeInstant
+    } yield CachedCerts(fetchedAt.plusSeconds(extractMaxAge(headers)), keys)
 
   private def parseCertificates(pemByKid: Map[String, String]): IO[Map[String, RSAPublicKey]] =
     IO.delay {
