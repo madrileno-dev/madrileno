@@ -14,6 +14,7 @@ import org.typelevel.otel4s.metrics.Meter
 import org.typelevel.otel4s.trace.Tracer
 import skunk.data.{Identifier, Notification}
 
+import java.net.ConnectException
 import scala.concurrent.duration.*
 
 class SchedulerLogSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with TestTransactor {
@@ -25,11 +26,12 @@ class SchedulerLogSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with
   private final class SwitchedTransactor(
     delegate: Transactor,
     down: Ref[IO, Boolean],
-    refused: Ref[IO, Int])
+    refused: Ref[IO, Int],
+    error: Throwable = new ConnectException("Connection refused"))
       extends Transactor {
     override def inTransaction[A](f: DBInTransaction[A])(using NoOpenSession): IO[A] = delegate.inTransaction(f)
     override def inSession[A](f: DB[A])(using NoOpenSession): IO[A]                  =
-      down.get.flatMap(if (_) refused.update(_ + 1) *> IO.raiseError(new RuntimeException("simulated outage")) else delegate.inSession(f))
+      down.get.flatMap(if (_) refused.update(_ + 1) *> IO.raiseError(error) else delegate.inSession(f))
     override def notify(channel: Identifier, payload: String): IO[Unit]                                      = delegate.notify(channel, payload)
     override def listen(channel: Identifier, maxQueued: Int): Resource[IO, Stream[IO, Notification[String]]] = delegate.listen(channel, maxQueued)
   }
@@ -63,6 +65,16 @@ class SchedulerLogSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with
                         transactor.inSession(scheduler.client.schedule(task.instance("one", ()))) *> waitUntil(ran.get)
                     })
       } yield captured._2.filter(_.getFormattedMessage.contains("picking tasks")).map(_.getLevel) shouldBe List(Level.WARN, Level.INFO)
+    }
+
+    "log it as ERROR when it can't pick tasks and the database is there, since that doesn't pass by itself" in {
+      for {
+        down    <- Ref.of[IO, Boolean](false)
+        refused <- Ref.of[IO, Int](0)
+        broken    = new SwitchedTransactor(transactor, down, refused, new IllegalStateException("column does not exist"))
+        scheduler = Scheduler(broken, config)
+        captured <- LogCapture.during(scheduler.run().surround(down.set(true) *> waitUntil(refused.get.map(_ >= 4))))
+      } yield captured._2.filter(_.getFormattedMessage.contains("picking tasks")).map(_.getLevel) shouldBe List(Level.ERROR)
     }
   }
 }
