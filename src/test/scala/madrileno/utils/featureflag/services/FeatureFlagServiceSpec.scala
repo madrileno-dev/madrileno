@@ -2,9 +2,10 @@ package madrileno.utils.featureflag.services
 
 import cats.effect.IO
 import cats.effect.testing.scalatest.AsyncIOSpec
+import ch.qos.logback.classic.Level
 import io.circe.Json
 import io.opentelemetry.api.OpenTelemetry
-import madrileno.support.{RecordingTracer, TestCacheRuntime, TestTransactor}
+import madrileno.support.{LogCapture, RecordingMeter, RecordingTracer, TestCacheRuntime, TestTransactor}
 import madrileno.utils.db.transactor.Transactor
 import madrileno.utils.events.bus.{EventBus, EventBusRuntime}
 import madrileno.utils.featureflag.domain.*
@@ -28,9 +29,9 @@ class FeatureFlagServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matcher
 
   private val actor = Actor("spec-admin")
 
-  private def newService: FeatureFlagServiceLive = serviceOn(transactor)
+  private def newService(using TelemetryContext): FeatureFlagServiceLive = serviceOn(transactor)
 
-  private def serviceOn(transactor: Transactor): FeatureFlagServiceLive = {
+  private def serviceOn(transactor: Transactor)(using TelemetryContext): FeatureFlagServiceLive = {
     val ruleRepository = new RuleRepository
     new FeatureFlagServiceLive(
       new FeatureFlagRepository(ruleRepository),
@@ -133,6 +134,42 @@ class FeatureFlagServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matcher
         result.value shouldBe false
         result.reason shouldBe EvaluationReason.Error
         result.errorCode shouldBe Some(EvaluationErrorCode.TypeMismatch)
+      }
+    }
+
+    "warn once about a flag that doesn't exist, until it changes, and count every fallback" in {
+      val key = FlagKey("warned-missing")
+      for {
+        meter <- RecordingMeter.create
+        flags    = newService(using meter.context)
+        evaluate = flags.evaluateBoolean(key, ctx, default = false)
+        captured <- LogCapture.during(for {
+                      _ <- evaluate.replicateA_(3)
+                      _ <- flags.createFlag(
+                             CreateFlagCommand(key, FlagDescription(""), true, FlagVariant.BoolVariant(true), clientExposed = false, Nil, actor)
+                           )
+                      _ <- evaluate
+                      _ <- flags.deleteFlag(DeleteFlagCommand(key, actor))
+                      _ <- evaluate.replicateA_(2)
+                    } yield ())
+        counts <- meter.counts("feature_flags.fallbacks")
+      } yield {
+        captured._2.filter(_.getFormattedMessage.contains(key.unwrap)).map(_.getLevel) shouldBe List(Level.WARN, Level.WARN)
+        counts shouldBe Map(Map("feature_flag.key" -> key.unwrap, "error.type" -> "flag_not_found") -> 5L)
+      }
+    }
+
+    "warn once about a flag of another type than the caller asks for, and count every fallback" in {
+      val key = FlagKey("warned-mismatch")
+      for {
+        _     <- seedFlag(key.unwrap, defaultValue = FlagVariant.StringVariant("v3"))
+        meter <- RecordingMeter.create
+        flags = newService(using meter.context)
+        captured <- LogCapture.during(flags.evaluateBoolean(key, ctx, default = false).replicateA_(3))
+        counts   <- meter.counts("feature_flags.fallbacks")
+      } yield {
+        captured._2.filter(_.getFormattedMessage.contains(key.unwrap)).map(_.getLevel) shouldBe List(Level.WARN)
+        counts shouldBe Map(Map("feature_flag.key" -> key.unwrap, "error.type" -> "type_mismatch") -> 3L)
       }
     }
 
