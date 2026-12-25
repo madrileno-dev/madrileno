@@ -6,14 +6,16 @@ import cats.syntax.all.*
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.spi.{ILoggingEvent, ThrowableProxyUtil}
 import com.sun.net.httpserver.{HttpExchange, HttpServer}
-import io.opentelemetry.api.trace.StatusCode
+import io.circe.parser.parse
+import io.opentelemetry.api.trace.StatusCode as SpanStatus
 import io.opentelemetry.sdk.trace.data.SpanData
 import madrileno.support.{LogCapture, RecordingTracer}
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
 import sttp.client4.httpclient.fs2.HttpClientFs2Backend
 import sttp.client4.logging.LoggingBackend
-import sttp.client4.{Request, Response, UriContext, basicRequest}
+import sttp.client4.{Request, Response, ResponseException, UriContext, basicRequest}
+import sttp.model.{Header, ResponseMetadata, StatusCode}
 
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets.UTF_8
@@ -85,6 +87,13 @@ class OutboundLogSpec extends AsyncWordSpec with AsyncIOSpec with Matchers {
       }
     }
 
+  private def logOf(write: OutboundLog => IO[Unit]): IO[String] =
+    RecordingTracer.create.flatMap { recorder =>
+      LogCapture.during(write(new OutboundLog(debugLevel)(using recorder.context))).map { case (_, logged) =>
+        logged.filter(_.getLoggerName == classOf[OutboundLog].getName).map(_.getFormattedMessage).mkString("\n")
+      }
+    }
+
   private def order(port: Int): Request[Either[String, String]] =
     basicRequest
       .post(uri"http://localhost:$port/orders?key=api-key-1&page=2")
@@ -127,6 +136,31 @@ class OutboundLogSpec extends AsyncWordSpec with AsyncIOSpec with Matchers {
         .asserting(_.lines.last should (include("502") and include("<invalid JSON, 16 chars>")))
     }
 
+    "mask by name in an answer that is not JSON" in {
+      partner(500, "application/xml", "<r><Password>hunter2</Password><id>7</id></r>")
+        .use { case (port, _) => send(order(port), debugLevel) }
+        .asserting(_.lines.last should (include("<id>7</id>") and not include "hunter2"))
+    }
+
+    "log an answer the app can't use, with the reason and without its private values" in {
+      val answer = ResponseMetadata(StatusCode.Ok, "OK", List(Header("Content-Type", "application/json")))
+      val body   = """{"orderId":7,"token":"s3cret"}"""
+      val reason = parse(body).flatMap(_.hcursor.get[String]("orderId")).left.getOrElse(fail("expected a failure"))
+      List(ResponseException.DeserializationException(body, reason, answer), ResponseException.UnexpectedStatusCode(body, answer))
+        .traverse(error => logOf(_.response(order(1), answer, None, None, Some(error))))
+        .asserting { logged =>
+          logged.foreach(_ should (include("\"orderId\":7") and not include "s3cret"))
+          logged.headOption.getOrElse("") should include("at .orderId: Got value '7' with wrong type, expecting string")
+        }
+    }
+
+    "not fail the call when it can't be logged" in {
+      val answer  = ResponseMetadata(StatusCode.Ok, "OK", Nil)
+      val hostile = new IllegalStateException("x") { override def toString: String = throw new IllegalArgumentException("no text") }
+      logOf(_.response(order(1), answer, None, None, Some(ResponseException.DeserializationException("body", hostile, answer))))
+        .asserting(_ should include("could not be logged: java.lang.IllegalArgumentException"))
+    }
+
     "log an HTML error page as it is, and binary answers by size only" in {
       for {
         html  <- partner(502, "text/html", "<h1>Bad gateway</h1>").use { case (port, _) => send(order(port), debugLevel) }
@@ -165,7 +199,7 @@ class OutboundLogSpec extends AsyncWordSpec with AsyncIOSpec with Matchers {
       List(200, 404, 500)
         .traverse(status => partner(status, "text/plain", "x").use { case (port, _) => send(order(port), debugLevel).map(port -> _) })
         .asserting { exchanges =>
-          exchanges.map(_._2.span.getStatus.getStatusCode) shouldBe List(StatusCode.UNSET, StatusCode.ERROR, StatusCode.ERROR)
+          exchanges.map(_._2.span.getStatus.getStatusCode) shouldBe List(SpanStatus.UNSET, SpanStatus.ERROR, SpanStatus.ERROR)
           exchanges.map(_._2.span.getName) shouldBe exchanges.map { case (port, _) => s"HTTP Client POST http://localhost:$port" }
         }
     }

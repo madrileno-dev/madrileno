@@ -11,7 +11,7 @@ import scala.concurrent.duration.Duration
 final class OutboundLog(level: Int)(using tc: TelemetryContext) extends Log[IO] with LoggingSupport {
   import OutboundLog.*
 
-  override def beforeRequestSend(request: GenericRequest[?, ?]): IO[Unit] = {
+  override def beforeRequestSend(request: GenericRequest[?, ?]): IO[Unit] = safely {
     def body = request.body match {
       case StringBody(text, _, defaultType) => shownBody(request.contentType.orElse(Some(defaultType.toString)), text)
       case other                            => s" body=<${other.show}>"
@@ -28,7 +28,7 @@ final class OutboundLog(level: Int)(using tc: TelemetryContext) extends Log[IO] 
     responseBody: Option[String],
     timings: Option[ResponseTimings],
     exception: Option[ResponseException[?]]
-  ): IO[Unit] = {
+  ): IO[Unit] = safely {
     val contentType = response.header(HeaderNames.ContentType)
     def body        = exception match {
       case Some(ResponseException.DeserializationException(text, cause, _)) =>
@@ -48,10 +48,14 @@ final class OutboundLog(level: Int)(using tc: TelemetryContext) extends Log[IO] 
     request: GenericRequest[?, ?],
     timing: Option[Duration],
     exception: Throwable
-  ): IO[Unit] =
+  ): IO[Unit] = safely {
     IO.whenA(isLogged(level))(
       logger.warn(requestContext(request), OutboundErrors.masked(exception, tc.masking))(s"HTTP ${call(request)} failed${took(timing)}")
     )
+  }
+
+  private def safely(log: => IO[Unit]): IO[Unit] =
+    IO.defer(log).handleErrorWith(error => logger.warn(s"An outbound call could not be logged: ${error.getClass.getName}"))
 
   private def call(request: GenericRequest[?, ?]): String = s"${request.method.method} ${tc.masking.url(request.uri.toString)}"
 

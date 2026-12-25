@@ -163,7 +163,7 @@ class SchedulerTracingSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
         List(readable, unreadable).map(shownOn) shouldBe List.fill(2)(
           Some(json("""{"imageId":"i-1","spec":"Thumb","email":"REDACTED","body":"REDACTED"}"""))
         )
-        shownOn(dev) shouldBe Some(payload)
+        shownOn(dev) shouldBe Some(json("""{"imageId":"i-1","spec":"Thumb","email":"ann@example.com","body":"REDACTED"}"""))
         unreadable.getEvents.asScala.map(_.getName) should contain("exception")
         unreadable.getStatus.getDescription should include("at .body")
         everythingOn(unreadable) should (not include "reset-token" and not include "ann@example.com")

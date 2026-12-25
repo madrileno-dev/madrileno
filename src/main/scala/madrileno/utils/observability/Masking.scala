@@ -1,6 +1,6 @@
 package madrileno.utils.observability
 
-import io.circe.DecodingFailure.Reason.WrongTypeExpectation
+import io.circe.DecodingFailure.Reason.{MissingField, WrongTypeExpectation}
 import io.circe.parser.parse
 import io.circe.{CursorOp, DecodingFailure, Json, ParsingFailure}
 import org.http4s.{Query, Uri}
@@ -18,21 +18,23 @@ final class Masking(showPersonalData: Boolean) {
   def text(value: String): String = if (showPersonalData) value else emailAddress.matcher(value).replaceAll(Mask)
 
   def json(value: Json, alsoHide: Set[String] = Set.empty): Json = {
-    def masked(value: Json): Json =
-      value
-        .mapString(text)
-        .mapArray(_.map(masked))
-        .withObject { fields =>
-          val (entries, _) = fields.toList.foldLeft((Vector.empty[(String, Json)], 1)) { case ((entries, maskedKeys), (key, value)) =>
-            val shownValue = if (hides(key, alsoHide)) Json.fromString(Mask) else masked(value)
-            val shownKey   = text(key)
-            if (shownKey == key) (entries :+ (key                                           -> shownValue), maskedKeys)
-            else (entries :+ ((if (maskedKeys == 1) shownKey else s"$shownKey $maskedKeys") -> shownValue), maskedKeys + 1)
+    def masked(depth: Int)(value: Json): Json =
+      if (depth > MaxDepth && (value.isArray || value.isObject)) Json.fromString(s"<nested deeper than $MaxDepth>")
+      else
+        value
+          .mapString(text)
+          .mapArray(_.map(masked(depth + 1)))
+          .withObject { fields =>
+            val (entries, _) = fields.toList.foldLeft((Vector.empty[(String, Json)], 1)) { case ((entries, maskedKeys), (key, value)) =>
+              val shownValue = if (hides(key, alsoHide)) Json.fromString(Mask) else masked(depth + 1)(value)
+              val shownKey   = text(key)
+              if (shownKey == key) (entries :+ (key                                           -> shownValue), maskedKeys)
+              else (entries :+ ((if (maskedKeys == 1) shownKey else s"$shownKey $maskedKeys") -> shownValue), maskedKeys + 1)
+            }
+            Json.fromFields(entries)
           }
-          Json.fromFields(entries)
-        }
 
-    masked(value)
+    masked(depth = 1)(value)
   }
 
   def body(contentType: Option[String], value: String): String = {
@@ -41,9 +43,13 @@ final class Masking(showPersonalData: Boolean) {
     else if (mediaType == "application/x-www-form-urlencoded") query(value)
     else
       parse(value) match {
-        case Right(parsed)                         => json(parsed).noSpaces
-        case Left(_) if mediaType.endsWith("json") => s"<invalid JSON, ${value.length} chars>"
-        case Left(_)                               => text(value)
+        case Right(parsed) => json(parsed).noSpaces
+        case Left(_)       =>
+          val lines  = value.linesIterator.map(line => jsonLine(line).toRight(line)).toList
+          val isJson = mediaType.endsWith("json") || brokenJson.matcher(value).lookingAt()
+          if (isJson && lines.exists(_.left.exists(!_.isBlank))) s"<invalid JSON, ${value.length} chars>"
+          else if (lines.exists(_.isRight)) lines.map(_.fold(line => text(namedValues.masked(line)), identity)).mkString("\n")
+          else text(namedValues.masked(value))
       }
   }
 
@@ -61,24 +67,40 @@ final class Masking(showPersonalData: Boolean) {
 
   def failure(error: Throwable, alsoHide: Set[String] = Set.empty): String = error match {
     case failure: DecodingFailure =>
-      val keys    = failure.history.collect { case CursorOp.DownField(key) => key; case CursorOp.Field(key) => key }
       val history = failure.history.map {
         case CursorOp.DownField(key) => CursorOp.DownField(text(key))
         case CursorOp.Field(key)     => CursorOp.Field(text(key))
         case other                   => other
       }
-      val path    = if (history.isEmpty) "the top level" else CursorOp.opsToPath(history)
-      val message = failure.reason match {
-        case _ if keys.exists(hides(_, alsoHide))  => "the value is masked"
-        case WrongTypeExpectation(expected, value) => DecodingFailure(WrongTypeExpectation(expected, json(value, alsoHide)), Nil).message
-        case _                                     => text(failure.message)
-      }
-      s"at $path: $message"
+      val path = if (history.isEmpty) "the top level" else CursorOp.opsToPath(history)
+      s"at $path: ${reason(failure, alsoHide)}"
     case _: ParsingFailure => "invalid JSON"
     case other             => text(other.toString)
   }
 
-  private def hides(name: String, alsoHide: Set[String]): Boolean = hides(name) || (!showPersonalData && alsoHide(name))
+  def reason(failure: DecodingFailure, alsoHide: Set[String] = Set.empty): String = {
+    val keys     = failure.history.collect { case CursorOp.DownField(key) => key; case CursorOp.Field(key) => key }
+    val isHidden = keys.exists(hides(_, alsoHide))
+    failure.reason match {
+      case MissingField                                  => failure.message
+      case WrongTypeExpectation(expected, _) if isHidden => s"wrong type, expecting $expected"
+      case WrongTypeExpectation(expected, value)         => DecodingFailure(WrongTypeExpectation(expected, json(value, alsoHide)), Nil).message
+      case _ if isHidden                                 => "the value is masked"
+      case _                                             => text(failure.message)
+    }
+  }
+
+  private def hides(name: String, alsoHide: Set[String]): Boolean = hides(name) || alsoHide(name)
+
+  private val namedValues = new NamedValues(hides)
+
+  private def jsonLine(line: String): Option[String] = {
+    val prefix = if (line.startsWith("data:")) "data: " else ""
+    Some(line.stripPrefix("data:").trim)
+      .filter(rest => rest.startsWith("{") || rest.startsWith("["))
+      .flatMap(parse(_).toOption)
+      .map(parsed => s"$prefix${json(parsed).noSpaces}")
+  }
 
   private val maskNames: Uri => Uri = UriRedactor.query(hides).andThen(UriRedactor.userInfo).andThen(UriRedactor.fragment(hides))
 
@@ -119,11 +141,38 @@ object Masking {
     "national id"
   )
 
-  val shown: Set[String] = Set("emailVerified", "flagKey", "storageKey", "targetingKey")
+  val shown: Set[String] = Set(
+    "access control allow credentials",
+    "auth provider",
+    "authorization endpoint",
+    "email notifications",
+    "email verified",
+    "flag key",
+    "idempotency key",
+    "input tokens",
+    "is mobile",
+    "keys",
+    "max tokens",
+    "output tokens",
+    "phone verified",
+    "public key",
+    "sec ch ua mobile",
+    "session count",
+    "sort key",
+    "storage key",
+    "targeting key",
+    "token endpoint",
+    "token type",
+    "total tokens"
+  )
 
   def isPersonal(name: String): Boolean = !isShown(name) && personalNames(name)
 
   private[observability] val Mask = BodyRedactor.Mask
+
+  private val MaxDepth = 256
+
+  private val brokenJson = """\s*(?:\{|\[\s*[\[{"])""".r.pattern
 
   private val shownNames: Set[String]          = shown.map(normalized)
   private val personalNames: String => Boolean = SensitiveNames.matching(personal, suffixes = Set.empty)

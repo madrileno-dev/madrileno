@@ -6,7 +6,9 @@ import org.http4s.Uri
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 
+import java.util.concurrent.atomic.AtomicReference
 import scala.concurrent.duration.*
+import scala.util.Try
 
 class MaskingSpec extends AnyWordSpec with Matchers {
 
@@ -26,6 +28,22 @@ class MaskingSpec extends AnyWordSpec with Matchers {
     "show everything else, unknown names included" in {
       List("name", "wineName", "ipAddress", "userAgent", "salary", "emailVerified", "email_verified", "storageKey", "flag_key", "targetingKey")
         .filter(masking.hides) shouldBe empty
+    }
+
+    "show names that only sound secret or personal" in {
+      List(
+        "keys",
+        "token_endpoint",
+        "authorization_endpoint",
+        "token_type",
+        "max_tokens",
+        "idempotencyKey",
+        "publicKey",
+        "authProvider",
+        "phoneVerified"
+      )
+        .filter(masking.hides) shouldBe empty
+      List("key", "token", "mobile", "session").filterNot(masking.hides) shouldBe empty
     }
 
     "show personal data but no secrets when the setting is on" in {
@@ -73,7 +91,7 @@ class MaskingSpec extends AnyWordSpec with Matchers {
 
     "show personal data but no secrets when the setting is on" in {
       dev.json(json("""{"email":"ann@example.com","password":"x","subject":"Hi"}"""), alsoHide = Set("subject")) shouldBe
-        json("""{"email":"ann@example.com","password":"REDACTED","subject":"Hi"}""")
+        json("""{"email":"ann@example.com","password":"REDACTED","subject":"REDACTED"}""")
     }
   }
 
@@ -97,10 +115,57 @@ class MaskingSpec extends AnyWordSpec with Matchers {
       masking.body(Some("text/html"), "<h1>502</h1> ops@example.com") shouldBe "<h1>502</h1> REDACTED"
     }
 
-    "survive JSON nested as deep as the parser accepts, and deeper" in {
-      def nested(depth: Int): String = "[" * depth + "]" * depth
-      masking.body(Some("application/json"), nested(1000)) shouldBe nested(1000)
-      masking.body(Some("application/json"), nested(100000)) shouldBe "<invalid JSON, 200000 chars>"
+    "mask values by name in text that is not JSON" in {
+      masking.body(Some("application/xml"), "<r><Password>hunter2</Password><FirstName>Ann</FirstName><id>7</id></r>") shouldBe
+        "<r><Password>REDACTED</Password><FirstName>REDACTED</FirstName><id>7</id></r>"
+      masking.body(Some("application/xml"), """<s:FullName kind="a"><First>Ann</First></s:FullName><user password="x" id="7"/>""") shouldBe
+        """<s:FullName kind="a">REDACTED</s:FullName><user password="REDACTED" id="7"/>"""
+      masking.body(Some("text/plain"), "status=failed token=s3cret, fullName: Ann Lee; id: 7") shouldBe
+        "status=failed token=REDACTED, fullName: REDACTED; id: 7"
+      masking.body(Some("text/html"), """<script>{"token": "s3\"cret", "page": 2}</script>""") shouldBe
+        """<script>{"token": "REDACTED", "page": 2}</script>"""
+    }
+
+    "mask what is left of a value that was cut off" in {
+      masking.body(Some("application/xml"), "<r><id>7</id><Password>hunt") shouldBe "<r><id>7</id><Password>REDACTED"
+      masking.body(Some("text/plain"), """[warn] "token": "s3cr""") shouldBe """[warn] "token": "REDACTED"""
+    }
+
+    "mask streams of JSON line by line" in {
+      masking.body(Some("application/x-ndjson"), "{\"token\":\"s3cret\"}\n{\"id\":1}\n") shouldBe "{\"token\":\"REDACTED\"}\n{\"id\":1}"
+      masking.body(Some("text/event-stream"), "event: user\ndata: {\"token\":\"s3cret\",\"id\":1}\n\n") shouldBe
+        "event: user\ndata: {\"token\":\"REDACTED\",\"id\":1}\n"
+    }
+
+    "not show broken JSON that comes without its content type" in {
+      masking.body(Some("text/plain"), """{"user":{"password":{"value":"s3cret"}""") shouldBe "<invalid JSON, 38 chars>"
+      masking.body(None, """[{"token":"s3cret"""") shouldBe "<invalid JSON, 18 chars>"
+    }
+
+    "stay fast on long text" in {
+      val started = Deadline.now
+      List("a" * 1000000, "a=" * 500000, "<a>" * 300000, "\"" * 1000000, "token=\"" + "\\\"" * 500000, "<Password>" * 100000)
+        .foreach(masking.body(Some("text/plain"), _))
+      (Deadline.now - started) should be < 5.seconds
+    }
+
+    "cut JSON that is nested too deep to walk, on a small stack too" in {
+      def nested(open: String, close: String): String => Int => String = value => depth => open * depth + value + close * depth
+      val objects                                                      = nested("{\"a\":", "}")("1")
+      val arrays                                                       = nested("[", "]")("")
+      val smallText                                                    = objects(100)
+      val shown                                                        = new AtomicReference[List[Try[String]]](Nil)
+      val thread                                                       = Thread
+        .ofPlatform()
+        .stackSize(512L * 1024)
+        .start(() =>
+          shown.set(List(smallText, objects(4000), arrays(4000), arrays(100000)).map(text => Try(masking.body(Some("application/json"), text))))
+        )
+      thread.join()
+      val results = shown.get.map(_.toEither.left.map(_.getClass.getSimpleName))
+      results.headOption shouldBe Some(Right(smallText))
+      results.slice(1, 3).map(_.map(_.contains("<nested deeper than "))) shouldBe List(Right(true), Right(true))
+      results.lastOption shouldBe Some(Right("<invalid JSON, 200000 chars>"))
     }
 
     "leave an empty body empty" in {
@@ -135,7 +200,13 @@ class MaskingSpec extends AnyWordSpec with Matchers {
 
     "keep the value of a masked field out" in {
       val message = masking.failure(failureOf[Map[String, String]]("""{"email":["Ann Lee"]}"""))
-      message should (include("at .email") and not include "Ann Lee")
+      message shouldBe "at .email: wrong type, expecting string"
+    }
+
+    "say that a masked field is missing" in {
+      masking.failure(
+        json("{}").hcursor.get[String]("password").left.getOrElse(fail("expected a failure"))
+      ) shouldBe "at .password: Missing required field"
     }
 
     "keep the value of an extra field out" in {

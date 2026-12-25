@@ -114,7 +114,7 @@ class OutboxDispatcherSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
         _   <- seed(e, "billing")
         _   <- runDelivery(d, "billing", e.id)
         err <- lastError(e.id, "billing")
-      } yield err shouldBe Some("payload decode failed at .email: the value is masked")
+      } yield err shouldBe Some("payload decode failed at .email: wrong type, expecting string")
     }
 
     "Drop marks failed with the reason and commits prior writes" in {
@@ -147,6 +147,17 @@ class OutboxDispatcherSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
         st shouldBe Some(DeliveryStatus.Pending)
         err shouldBe Some("downstream 503")
       }
+    }
+
+    "a stored error does not show an email address" in {
+      val e = storedEvent(DispatchEvent(TestData.randomUuid(), "refused"))
+      val d =
+        dispatcher(OutboxSubscription[DispatchEvent]("billing")(_ => IO.raiseError(new IllegalStateException("no account for ann@example.com"))))
+      for {
+        _   <- seed(e, "billing")
+        _   <- runDelivery(d, "billing", e.id).attempt
+        err <- lastError(e.id, "billing")
+      } yield err shouldBe Some("no account for REDACTED")
     }
 
     "undecodable payload is poison: marked failed, not retried" in {

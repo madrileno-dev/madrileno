@@ -3,7 +3,7 @@ package madrileno.utils.events.outbox
 import cats.effect.{Clock, IO}
 import cats.syntax.all.*
 import madrileno.utils.db.transactor.{DBInTransaction, Transactor}
-import madrileno.utils.observability.{LoggingSupport, TelemetryContext}
+import madrileno.utils.observability.{LoggingSupport, Masking, TelemetryContext}
 import madrileno.utils.task.{OneTimeTask, Task, TaskDescriptor}
 import org.typelevel.otel4s.Attribute
 import pl.iterators.sealedmonad.syntax.*
@@ -85,12 +85,12 @@ class OutboxDispatcher(
       .flatMap(_.traverse_(recordDelivery(consumer, _)))
       .handleErrorWith { error =>
         Clock[IO].realTimeInstant
-          .flatMap(now =>
-            transactor.inSession(deliveryRepository.recordError(eventId, consumer, Option(error.getMessage).getOrElse(error.getClass.getName), now))
-          )
+          .flatMap(now => transactor.inSession(deliveryRepository.recordError(eventId, consumer, Masking.default.text(messageOf(error)), now)))
           .handleErrorWith(e => logger.warn(e)(s"failed to record delivery error for $eventId/$consumer"))
           .flatMap(_ => IO.raiseError(error))
       }
+
+  private def messageOf(error: Throwable): String = Option(error.getMessage).getOrElse(error.getClass.getName)
 
   private def deadLetter(
     eventId: DomainEventId,
