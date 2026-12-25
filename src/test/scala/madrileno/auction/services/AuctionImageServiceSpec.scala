@@ -3,13 +3,14 @@ package madrileno.auction.services
 import cats.effect.std.UUIDGen
 import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.{Clock, IO, Ref, Resource}
+import ch.qos.logback.classic.Level
 import com.sksamuel.scrimage.ImmutableImage
 import com.sksamuel.scrimage.nio.JpegWriter
 import fs2.Stream
 import io.opentelemetry.api.OpenTelemetry
 import madrileno.auction.domain.*
 import madrileno.auction.repositories.{AuctionImageRepository, AuctionRepository}
-import madrileno.support.{TestData, TestGivens, TestObjectStoreRuntime, TestTransactor}
+import madrileno.support.{LogCapture, TestData, TestGivens, TestObjectStoreRuntime, TestTransactor}
 import madrileno.user.domain.{User, UserId}
 import madrileno.user.repositories.UserRepository
 import madrileno.utils.db.transactor.{DB, DBInTransaction, NoOpenSession, NoOpenTransaction, Transactor}
@@ -67,6 +68,17 @@ class AuctionImageServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matche
     bytes: Array[Byte] = "data".getBytes("UTF-8")
   ): IO[AttachImageResult] =
     service.attachImage(auctionId, sellerId, "wine.jpg", jpeg, Stream.emits(bytes))
+
+  private def attached(
+    service: AuctionImageService,
+    auctionId: AuctionId,
+    sellerId: UserId,
+    bytes: Array[Byte]
+  ): IO[AuctionImage] =
+    attach(service, auctionId, sellerId, bytes).flatMap {
+      case AttachImageResult.Attached(image) => IO.pure(image)
+      case other                             => IO.raiseError(new AssertionError(s"setup: $other"))
+    }
 
   private def resourceBytes(name: String): Array[Byte] =
     Using.resource(getClass.getResourceAsStream(name))(_.readAllBytes())
@@ -427,6 +439,38 @@ class AuctionImageServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matche
     }
   }
 
+  "The image tasks" should {
+    "fail, so that the scheduler retries, when the stored bytes are missing" in {
+      val (service, runtime) = freshService
+      val photo              = ImmutableImage.filled(40, 20, Color.RED).bytes(JpegWriter.Default)
+      for {
+        seller  <- seedUser()
+        auction <- seedAuction(seller.id)
+        image   <- attached(service, auction.id, seller.id, photo)
+        _       <- runtime.objectStore.delete(image.storageKey)
+        analyze = service.analyzeImageTask.instance(s"analyze-${image.id}", image.id)
+        variant = service.generateVariantTask.instance(s"v-${image.id}", GenerateVariantPayload(image.id, VariantSpec.Thumb))
+        analyzed <- analyze.execution(analyze).attempt
+        rendered <- variant.execution(variant).attempt
+      } yield (analyzed.isLeft, rendered.isLeft) shouldBe (true, true)
+    }
+
+    "skip an upload that isn't an image, and say so as INFO" in {
+      val (service, _) = freshService
+      for {
+        seller  <- seedUser()
+        auction <- seedAuction(seller.id)
+        image   <- attached(service, auction.id, seller.id, "not an image".getBytes("UTF-8"))
+        analyze = service.analyzeImageTask.instance(s"analyze-${image.id}", image.id)
+        captured <- LogCapture.during(analyze.execution(analyze))
+        listed   <- service.listImages(auction.id)
+      } yield {
+        captured._2.filter(_.getFormattedMessage.contains(image.id.toString)).map(_.getLevel) shouldBe List(Level.INFO)
+        listed.map(_.analyzedAt) shouldBe List(None)
+      }
+    }
+  }
+
   "AuctionImageService.generateVariantTask" should {
     "produce a 256x256 thumb and store an AuctionImageVariant row" in {
       val (service, _) = freshService
@@ -682,6 +726,27 @@ class AuctionImageServiceCleanupSpec extends AsyncWordSpec with AsyncIOSpec with
         deletes shouldBe List(variantKey)
         stat shouldBe None
         variants shouldBe empty
+      }
+    }
+
+    "report a blob it could not remove instead of claiming that it did" in {
+      val landscape = ImmutableImage.filled(400, 200, Color.RED).bytes(JpegWriter.Default)
+      for {
+        log <- Ref.of[IO, List[String]](Nil)
+        store   = new RecordingObjectStore(TestObjectStoreRuntime.inMemory.objectStore, log, failDelete = true)
+        healthy = service(transactor, store)
+        (seller, auction) <- seed
+        image             <- healthy.attachImage(auction.id, seller.id, "wine.jpg", jpeg, Stream.emits(landscape)).flatMap {
+                   case AttachImageResult.Attached(img) => IO.pure(img)
+                   case other                           => IO.raiseError(new AssertionError(s"setup: $other"))
+                 }
+        broken  = service(new FailingTransactor(transactor, failTransactions = false, failSessionAt = Some(2)), store)
+        variant = broken.generateVariantTask.instance(s"v-${image.id}", GenerateVariantPayload(image.id, VariantSpec.Thumb))
+        captured <- LogCapture.during(variant.execution(variant).attempt)
+        lines = captured._2.map(_.getFormattedMessage).filter(_.contains(image.id.toString))
+      } yield {
+        captured._1.left.map(_.getMessage) shouldBe Left("db down")
+        lines shouldBe List(s"Storage cleanup failed for auctions/${auction.id}/images/${image.id}/variants/Thumb; possible orphan blob")
       }
     }
   }

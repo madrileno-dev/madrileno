@@ -241,7 +241,7 @@ This is why services don't validate inputs themselves: the values they receive a
 
 The same channel split applies away from the request boundary, with adjustments:
 
-- **Scheduler tasks** (see [scheduler.md](scheduler.md)) — `IO`-failed tasks are retried with exponential backoff. If the task can fail with a domain reason that *isn't* worth retrying ("the entity that triggered this got deleted"), return `IO.unit` after logging; don't raise.
+- **Scheduler tasks** (see [scheduler.md](scheduler.md)) — `IO`-failed tasks are retried with exponential backoff. If the task can fail with a domain reason that *isn't* worth retrying ("the entity that triggered this got deleted"), return `IO.unit` after logging at INFO; don't raise. Anything a retry or a person can fix should raise, since a logged skip looks like success in `/admin/jobs`.
 - **Event-bus publishers** (see [event-bus.md](event-bus.md)) — `publish` is wrapped in `attempt` and logged; failure is not allowed to roll back the operation that triggered it. The bus is best-effort; durable side-effects belong in the scheduler.
 - **WebSockets** (see [websockets.md](websockets.md)) — `droppingBuffer` and connection lifecycle handle slow / disconnected clients. Server-side errors close the socket; clients reconnect.
 - **Outbound HTTP** (see [external-apis.md](external-apis.md)) — gateways usually fold transport failures, 5xx, and decoding errors into the domain answer (`None`, an ADT). Only re-raise if the caller has no sensible handling.

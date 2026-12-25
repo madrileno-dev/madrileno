@@ -96,10 +96,10 @@ The `import pl.iterators.sealedmonad.syntax.*` brings in the *lifters* — exten
 ```scala
 image <- transactor
            .inSession(auctionImageRepository.find(imageId))
-           .valueOrF[Unit](logger.warn(s"analyze: image $imageId not found, skipping"))
+           .valueOrF[Unit](logger.info(s"analyze: image $imageId not found, skipping"))
 ```
 
-The `[Unit]` says "this comprehension yields `Unit`"; the warning logs the miss; the pipeline halts cleanly. No exception, no stack trace, no NotFound to thread upward.
+The `[Unit]` says "this comprehension yields `Unit`"; the line logs the miss; the pipeline halts cleanly. No exception, no stack trace, no NotFound to thread upward.
 
 ### Gate the pipeline
 
