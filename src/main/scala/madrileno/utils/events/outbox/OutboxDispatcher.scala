@@ -115,7 +115,7 @@ class OutboxDispatcher(
     reason: String,
     now: Instant
   ): DBInTransaction[Option[String]] =
-    logger.warn(s"dead-lettering outbox delivery $eventId/$consumer: $reason") *>
+    logger.error(s"dead-lettering outbox delivery $eventId/$consumer: $reason") *>
       deliveryRepository.markFailed(eventId, consumer, Some(reason), now).as(Some("dropped"))
 
   private def recordDelivery(consumer: String, outcome: String): IO[Unit] =

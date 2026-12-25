@@ -3,6 +3,7 @@ package madrileno.utils.events.outbox
 import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
+import ch.qos.logback.classic.Level
 import io.circe.Json
 import io.circe.syntax.*
 import io.opentelemetry.api.OpenTelemetry
@@ -181,6 +182,15 @@ class OutboxDispatcherSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
       } yield {
         st shouldBe Some(DeliveryStatus.Failed)
         err shouldBe Some("cannot process")
+      }
+    }
+
+    "log a delivery it gives up on as ERROR, with the reason" in {
+      val e = storedEvent(DispatchEvent(TestData.randomUuid(), "poison"))
+      val d = dispatcher(OutboxSubscription[DispatchEvent]("billing")(_ => IO.pure(Reaction.Drop("cannot process"))))
+      LogCapture.during(seed(e, "billing") *> runDelivery(d, "billing", e.id)).asserting { case (_, logged) =>
+        logged.filter(_.getFormattedMessage.contains(e.id.toString)).map(line => (line.getLevel, line.getFormattedMessage)) shouldBe
+          List((Level.ERROR, s"dead-lettering outbox delivery ${e.id}/billing: cannot process"))
       }
     }
 

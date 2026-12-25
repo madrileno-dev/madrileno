@@ -126,6 +126,18 @@ class AuthenticationServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matc
       }
     }
 
+    "log a refused login and an unknown refresh token as INFO, with the reason" in {
+      val (service, _)  = serviceWithFreshAuth()
+      val rejected      = ExternalAuthToken("rejected-external-token")
+      val unknown       = RefreshTokenSecret("not-a-token")
+      val fingerprints  = List(TestGivens.fingerprinter(rejected), TestGivens.fingerprinter(unknown)).map(_.toString)
+      val refusedLogins = service.authenticateWithProvider(Provider.Firebase, command.copy(token = rejected)) *>
+        service.authenticateWithRefreshToken(refreshWith(unknown))
+      LogCapture.during(refusedLogins).asserting { case (_, logged) =>
+        logged.filter(line => fingerprints.exists(line.getFormattedMessage.contains)).map(_.getLevel) shouldBe List(Level.INFO, Level.INFO)
+      }
+    }
+
     "issue a JWT that can be decoded" in {
       val (service, token) = serviceWithFreshAuth()
       service.authenticateWithProvider(Provider.Firebase, command).map {
