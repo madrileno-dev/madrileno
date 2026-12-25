@@ -36,6 +36,8 @@ jobs:
           cache: 'sbt'
       - uses: sbt/setup-sbt@v1
       - uses: VirtusLab/scala-cli-setup@d320e01a605bf27128a5657575382668f83ef34e # v1
+        with:
+          jvm: "" # keep JAVA_HOME as it is; the default replaces it with Java 17
       - name: Run a renamed project's main checkout and a worktree next to each other
         run: |
           set -euo pipefail
