@@ -52,11 +52,13 @@ Every task type uses the same `Task[A]` underneath. The `A` is the task's payloa
 val closeExpiredAuctionsTask: Task[Unit] =
   Task.recurring("close-expired-auctions", Schedule.Cron(CronExpression.unsafeParse("0 * * ? * *"))) { _ =>
     // runs once per minute at second 0
-    for {
-      now     <- Clock[IO].realTimeInstant
-      expired <- transactor.inSession(auctionRepository.listExpired(now))
-      _       <- expired.traverse_ { id => closeOne(id, now).attempt.void }
-    } yield ()
+    Clock[IO].realTimeInstant.flatMap { now =>
+      transactor.inSession {
+        auctionRepository
+          .listExpired(now)
+          .flatMap(_.traverse_(id => schedulerClient.scheduleIfNotExists(closeAuctionTask.instance(id.toString, id))))
+      }
+    }
   }
 
 // One-time: enqueued in response to an event. Removed after success.
@@ -72,6 +74,8 @@ val checkPriceTask: CustomTask[ProductId] =
     // returns Schedule.NextAt(at, payload) to reschedule, or () to stop
   }
 ```
+
+The recurring task above schedules one task per auction instead of closing them in a loop. An auction that can't be closed then fails alone, with its own retries and its own row in `/admin/jobs`.
 
 A `OneTimeTask[A]` knows how to be instantiated for a specific payload — `task.instance("instance-id", payload, at = ?, priority = ?)`. The instance id makes scheduling idempotent: the scheduler de-duplicates rows on `(taskName, instance)`.
 
@@ -96,11 +100,14 @@ Scheduling a task inserts its row, so it is a database operation like a reposito
 ```scala
 class SchedulerClient(...) {
   def schedule[A](task: Task[A]): DB[Boolean]                             // needs a session
+  def scheduleIfNotExists[A](task: Task[A]): DB[Boolean]                  // needs a session
   def scheduleTransactionally[A](task: Task[A]): DBInTransaction[Boolean] // needs a transaction
 }
 ```
 
-Inside `inTransaction` both commit and roll back with the surrounding work. Use `scheduleTransactionally` when the enqueue must be atomic with it: the code then compiles only in a transaction. The image commit flow is the canonical example:
+`schedule` overwrites the payload and the run time of a row that is waiting under the same instance id. `scheduleIfNotExists` leaves the row alone and returns `false`. Use it for work that something finds again and again, such as the expired auctions above: `schedule` would undo the retry delay of a failing task every minute.
+
+Inside `inTransaction` all of them commit and roll back with the surrounding work. Use `scheduleTransactionally` when the enqueue must be atomic with it: the code then compiles only in a transaction. The image commit flow is the canonical example:
 
 ```scala
 transactor.inTransaction {
@@ -215,7 +222,7 @@ trait MyModule extends RecurringTaskProvider with OneTimeTaskProvider {
 ## Failure modes the scheduler handles for you
 
 - **Process crash mid-task.** Heartbeats stop. After `missed-heartbeat-limit` heartbeat intervals, another scheduler revives the row. The task runs again from scratch — the assumption is that tasks are idempotent, so retry-from-scratch is the recovery model.
-- **Transient task failure.** Caught, logged, scheduled for retry with backoff. After the task's `maxRetries` (falling back to the global `max-retries`, if configured), the row is removed and its `onAbandon` hook runs in the same transaction; without a cap, retries continue indefinitely.
+- **Transient task failure.** Caught, logged as a WARN, scheduled for retry with backoff. After the task's `maxRetries` (falling back to the global `max-retries`, if configured), the row is removed, its `onAbandon` hook runs in the same transaction and an ERROR is logged; without a cap, retries continue indefinitely.
 - **Multiple scheduler instances.** `SELECT … FOR UPDATE SKIP LOCKED` ensures only one instance picks any given row. Heartbeat `(scheduler_name, ...)` lets the dead-execution loop tell "alive elsewhere" from "actually dead".
 - **A row whose task isn't registered here.** An instance picks only rows of tasks it knows. The others wait for an instance that has the task, such as the new version during a rolling deploy, or this one once a task left out by mistake is wired in. The scheduler logs a warning the first time it sees each such task name due, and the report lists the rows as orphaned. Once a row has been due for longer than `delete-unresolved-after` (`SCHEDULER_DELETE_UNRESOLVED_AFTER`), it is deleted with an error log.
 - **A payload that can't be read.** It counts as a failed run: the row keeps its payload and is retried with backoff, so it runs once a version that can read it is deployed. No retry cap removes it while it can't be read, since `onAbandon` needs the payload. The failures still count, though: once the payload can be read, a task already at its cap is abandoned at its first real failure.
