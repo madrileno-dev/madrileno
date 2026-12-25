@@ -42,6 +42,9 @@ object Main extends IOApp.Simple with LoggingSupport {
   override protected lazy val runtimeConfig: IORuntimeConfig =
     super.runtimeConfig.copy(shutdownHookTimeout = shutdownHookTimeout(ConfigSource.default))
 
+  override protected[main] def reportFailure(error: Throwable): IO[Unit] =
+    loggerWithoutTracing.error(error)("Unhandled error outside a request or a task")
+
   private[main] def shutdownHookTimeout(config: ConfigSource): Duration =
     config.at("http.shutdown-timeout").load[FiniteDuration].fold(_ => Duration.Inf, _ + exitAfterDrain - haltHeadroom)
 
