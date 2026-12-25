@@ -1,8 +1,9 @@
 package madrileno.utils.task
 
 import cats.effect.testing.scalatest.AsyncIOSpec
-import cats.effect.{Clock, IO}
+import cats.effect.{Clock, IO, Ref}
 import cats.syntax.all.*
+import io.circe.Encoder
 import io.opentelemetry.sdk.trace.data.SpanData
 import madrileno.support.{RecordingTracer, TestTransactor}
 import org.scalatest.matchers.should.Matchers
@@ -43,6 +44,8 @@ class SchedulerTracingSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
       case _ if remaining <= Duration.Zero => IO.raiseError(new RuntimeException(s"Timed out waiting for $count heartbeats"))
       case _                               => IO.sleep(50.millis) *> awaitHeartbeats(recorder, count, remaining - 50.millis)
     }
+
+  private def everythingOn(span: SpanData): String = span.getAttributes.toString + span.getEvents.toString + span.getStatus.toString
 
   "Scheduler tracing" should {
     "keep a payload out of the error and the span of a statement the database rejects" in {
@@ -157,7 +160,34 @@ class SchedulerTracingSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
         captured.map(RecordingTracer.stringAttribute(_, "task.payload")) shouldBe List.fill(2)(Some("""{"body":{"ann@example.com":"reset-token"}}"""))
         unreadable.getEvents.asScala.map(_.getName) should contain("exception")
         unreadable.getStatus.getDescription should include(".body.<key>")
-        (unreadable.getAttributes.toString + unreadable.getEvents.toString + unreadable.getStatus.toString) should (not include "reset-token" and not include "ann@example.com")
+        everythingOn(unreadable) should (not include "reset-token" and not include "ann@example.com")
+      }
+    }
+
+    "run a task whose encoder throws, and keep picking tasks after it" in {
+      val queued                 = Task.oneTime(TaskDescriptor[Int]("test-throwing-encoder"))(_ => IO.unit)
+      val healthy                = Task.oneTime(TaskDescriptor[Int]("test-after-throwing-encoder"))(_ => IO.unit)
+      val throwing: Encoder[Int] = Encoder.instance(value => throw new IllegalStateException(s"can't write $value"))
+      for {
+        recorder <- RecordingTracer.create
+        executed <- Ref.of[IO, List[Int]](Nil)
+        task = Task.oneTime(TaskDescriptor[Int]("test-throwing-encoder")(using throwing, summon))(t => executed.update(_ :+ t.payload))
+        span <- tracedTransactor(recorder.tracerProvider).use { tx =>
+                  val scheduler = Scheduler(tx, config)(using Clock[IO], recorder.context)
+                  tx.inSession(scheduler.client.schedule(queued.instance("one", 7))) *>
+                    scheduler.run(oneTimeTasks = List(task, healthy)).surround {
+                      for {
+                        span <- awaitSpan(recorder, "scheduler.execute test-throwing-encoder")
+                        _    <- tx.inSession(scheduler.client.schedule(healthy.instance("two", 8)))
+                        _    <- awaitSpan(recorder, "scheduler.execute test-after-throwing-encoder")
+                      } yield span
+                    }
+                }
+        ran <- executed.get
+      } yield {
+        ran shouldBe List(7)
+        RecordingTracer.stringAttribute(span, "task.payload") shouldBe Some("<encoder threw java.lang.IllegalStateException>")
+        everythingOn(span) should not include "can't write"
       }
     }
   }
