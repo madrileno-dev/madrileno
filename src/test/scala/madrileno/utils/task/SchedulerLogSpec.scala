@@ -4,6 +4,7 @@ import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.{IO, Ref, Resource}
 import ch.qos.logback.classic.Level
 import fs2.Stream
+import io.circe.{Decoder, Encoder}
 import io.opentelemetry.api.OpenTelemetry
 import madrileno.support.{LogCapture, TestTransactor}
 import madrileno.utils.db.transactor.{DB, DBInTransaction, NoOpenSession, Transactor}
@@ -23,15 +24,16 @@ class SchedulerLogSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with
 
   private val config = SchedulerConfig(pollingInterval = 100.millis, retryBaseDelay = 100.millis)
 
+  private final case class Runs(count: Int)
+
   private final class SwitchedTransactor(
     delegate: Transactor,
     down: Ref[IO, Boolean],
-    refused: Ref[IO, Int],
-    error: Throwable = new ConnectException("Connection refused"))
+    refused: Ref[IO, Int])
       extends Transactor {
     override def inTransaction[A](f: DBInTransaction[A])(using NoOpenSession): IO[A] = delegate.inTransaction(f)
     override def inSession[A](f: DB[A])(using NoOpenSession): IO[A]                  =
-      down.get.flatMap(if (_) refused.update(_ + 1) *> IO.raiseError(error) else delegate.inSession(f))
+      down.get.flatMap(if (_) refused.update(_ + 1) *> IO.raiseError(new ConnectException("Connection refused")) else delegate.inSession(f))
     override def notify(channel: Identifier, payload: String): IO[Unit]                                      = delegate.notify(channel, payload)
     override def listen(channel: Identifier, maxQueued: Int): Resource[IO, Stream[IO, Notification[String]]] = delegate.listen(channel, maxQueued)
   }
@@ -67,14 +69,23 @@ class SchedulerLogSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with
       } yield captured._2.filter(_.getFormattedMessage.contains("picking tasks")).map(_.getLevel) shouldBe List(Level.WARN, Level.INFO)
     }
 
-    "log it as ERROR when it can't pick tasks and the database is there, since that doesn't pass by itself" in {
-      for {
-        down    <- Ref.of[IO, Boolean](false)
-        refused <- Ref.of[IO, Int](0)
-        broken    = new SwitchedTransactor(transactor, down, refused, new IllegalStateException("column does not exist"))
-        scheduler = Scheduler(broken, config)
-        captured <- LogCapture.during(scheduler.run().surround(down.set(true) *> waitUntil(refused.get.map(_ >= 4))))
-      } yield captured._2.filter(_.getFormattedMessage.contains("picking tasks")).map(_.getLevel) shouldBe List(Level.ERROR)
+    "log it as ERROR, and not on every attempt, when it can't pick tasks and the database is there" in {
+      val readOnly = transactorWith(pg => pg.copy(parameters = pg.parameters + ("default_transaction_read_only" -> "on")))
+      readOnly.use { refusing =>
+        LogCapture
+          .during(Scheduler(refusing, config).run().surround(IO.sleep(1.second)))
+          .asserting(_._2.filter(_.getFormattedMessage.contains("picking tasks")).map(_.getLevel) shouldBe List(Level.ERROR))
+      }
+    }
+
+    "log it as ERROR when the next run can't be saved and the database is there" in {
+      given Encoder[Runs] = Encoder.encodeInt.contramap(runs => if (runs.count > 0) throw new IllegalStateException("no encoding") else runs.count)
+      given Decoder[Runs] = Decoder.decodeInt.map(Runs.apply)
+      val task            =
+        Task.recurring[Runs]("log-unsaved", Schedule.RecurringWithFixedDelay(100.millis), payload = Runs(0))(t => IO.pure(Runs(t.payload.count + 1)))
+      LogCapture
+        .during(Scheduler(transactor, config).run(recurringTasks = List(task)).surround(IO.sleep(1.second)))
+        .asserting(_._2.filter(_.getFormattedMessage.startsWith("Failed to complete log-unsaved")).map(_.getLevel) shouldBe List(Level.ERROR))
     }
   }
 }

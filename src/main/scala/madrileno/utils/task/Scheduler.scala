@@ -83,6 +83,11 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
     }
   }
 
+  private def logFailure(error: Throwable)(message: String): IO[Unit] = error match {
+    case DatabaseUnavailable() => logger.warn(error)(message)
+    case _                     => logger.error(error)(message)
+  }
+
   private def heartbeatLoop(repository: SchedulerRepository, task: Task[?]): IO[Unit] = {
     def oneBeat: IO[Unit] =
       transactor
@@ -226,14 +231,14 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
             case Right(result) =>
               onSuccess(repository, task, result, meters)
                 .handleErrorWith { e =>
-                  logger.warn(e)(s"Failed to complete $taskId after success, it will run again")
+                  logFailure(e)(s"Failed to complete $taskId after success, it will run again")
                 }
             case Left(e) =>
               span.recordException(e) *>
                 span.setStatus(StatusCode.Error, e.getMessage) *>
                 onFailure(repository, task, e, meters)
                   .handleErrorWith { completionError =>
-                    logger.warn(completionError)(s"Failed to record failure for $taskId, it will run again")
+                    logFailure(completionError)(s"Failed to record failure for $taskId, it will run again")
                   }
           }
         }
@@ -302,7 +307,7 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
       .empty[String]
       .iterateForeverM { alreadyReported =>
         sweep(alreadyReported)
-          .handleErrorWith(e => logger.warn(e)("Error during the scheduler sweep").as(alreadyReported)) <* IO.sleep(detectionInterval)
+          .handleErrorWith(e => logFailure(e)("Error during the scheduler sweep").as(alreadyReported)) <* IO.sleep(detectionInterval)
       }
       .background
   }
@@ -331,13 +336,7 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
                .noopScope(transactor.inSession(repository.pickAndMark(reserved)))
                .flatTap(_ => outage.recovered(logger.info("The scheduler is picking tasks again")))
                .recoverWith { case t =>
-                 val message = s"Error while picking tasks, trying again every $pollingInterval"
-                 outage
-                   .failed(t)(t match {
-                     case DatabaseUnavailable() => logger.warn(t)(message)
-                     case _                     => logger.error(t)(message)
-                   })
-                   .as(Nil)
+                 outage.failed(t)(logFailure(t)(s"Error while picking tasks, trying again every $pollingInterval")).as(Nil)
                }
                .flatMap { tasks =>
                  val used   = tasks.size
