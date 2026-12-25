@@ -9,6 +9,7 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import pureconfig.ConfigSource
 
+import java.net.ConnectException
 import scala.concurrent.duration.*
 
 class MainSpec extends AnyWordSpec with Matchers {
@@ -35,6 +36,13 @@ class MainSpec extends AnyWordSpec with Matchers {
     "send an error nobody handled to the log, with its stack trace" in {
       val (_, logged) = LogCapture.during(Main.reportFailure(new IllegalStateException("lost in a fiber"))).unsafeRunSync()
       logged.filter(_.getLevel == Level.ERROR).flatMap(event => Option(event.getThrowableProxy).map(_.getMessage)) should contain("lost in a fiber")
+    }
+
+    "log a lost database connection as WARN, since the pool opens another one" in {
+      val (_, logged) = LogCapture.during(Main.reportFailure(new ConnectException("lost connection of a fiber"))).unsafeRunSync()
+      logged.filter(event => Option(event.getThrowableProxy).exists(_.getMessage == "lost connection of a fiber")).map(_.getLevel) shouldBe List(
+        Level.WARN
+      )
     }
   }
 
