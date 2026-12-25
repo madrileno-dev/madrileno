@@ -144,6 +144,8 @@ Persisting a row enqueues `analyzeImageTask` (a one-time scheduler task) in the 
 
 Each variant task renders its spec (`VariantSpec.Thumb` → `Imaging.cover(256, 256)`, `VariantSpec.Medium` → `Imaging.resize(1024)`), `put`s the bytes, and inserts the variant row via `INSERT … ON CONFLICT (auction_image_id, spec) DO NOTHING` so concurrent retries can't violate the unique constraint. On insert failure the task best-effort-deletes the rendered blob and re-raises so the scheduler retries.
 
+An upload that isn't an image is skipped with an INFO line, since a retry can't change that. Missing bytes, or a conversion whose output isn't an image, fail the task: it is retried and stays visible in `/admin/jobs`.
+
 ## Serving a file
 
 `AuctionImageService.serveImage` returns `Option[ObjectStore.GetResult]` — `None` when the row is missing or the image belongs to a different auction; otherwise the storage backend's result, which the router pattern-matches:
@@ -186,7 +188,7 @@ The `ImagePosition` opaque type still rejects negatives in the domain — the ne
 
 - **`TestObjectStoreRuntime.inMemory`** — a `Ref`-backed in-memory `ObjectStore`. Used by `TestApplicationLoader` so route specs don't need Silo. `get` returns `Streamed` (no presigned URL needed). `presignPut` returns a fake `PresignedPut` (URL like `https://example.test/<key>`) so service-level tests can exercise the presign/commit/analyzer/variant pipeline without a real bucket.
 - **`S3ObjectStoreSpec`** — runs against a Silo Testcontainer pinned to `RELEASE.2026-09-16T00-00-00Z`. Creates the test bucket explicitly (the app no longer auto-creates) using a `Resource.fromAutoCloseable` S3 client so nothing leaks.
-- **`AuctionImageServiceSpec`** — exercises the service against real Postgres + the in-memory store. Covers multipart attach, detach, reorder, serve cross-auction guards, presign + commit (happy + missing-object + wrong-owner + idempotent retry), the analyzer task (happy + already-analyzed no-op + missing row), and variant generation (`Thumb` 256×256, `Medium` 1024-on-long-edge, idempotent re-runs).
+- **`AuctionImageServiceSpec`** — exercises the service against real Postgres + the in-memory store. Covers multipart attach, detach, reorder, serve cross-auction guards, presign + commit (happy + missing-object + wrong-owner + idempotent retry), the analyzer task (happy + already-analyzed no-op + missing row + missing bytes + not an image), and variant generation (`Thumb` 256×256, `Medium` 1024-on-long-edge, idempotent re-runs).
 - **`AuctionImageRouterSpec`** — full baklava DSL against `TestApplicationLoader`. Uses `pl.iterators.baklava.{Multipart, FilePart}` for the upload body so the endpoints land in `target/baklava/openapi/openapi.yml` (and the oRPC / simple-HTML outputs).
 
 ## Things that catch people out
