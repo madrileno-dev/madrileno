@@ -136,6 +136,7 @@ dockerCommands += Cmd("ARG", "BUILD_VERSION")
 dockerCommands += Cmd("ENV", "APP_VERSION=$BUILD_VERSION")
 dockerRepository := sys.env.get("DOCKER_REPO")
 packageName := "madrileno"
+Docker / packageName := packageName.value.toLowerCase
 dockerBaseImage := "azul/zulu-openjdk:21"
 Docker / daemonUser := "noroot"
 dockerUpdateLatest := true

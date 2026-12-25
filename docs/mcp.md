@@ -50,7 +50,7 @@ First launch downloads dependencies (~1 minute) and clones the upstream repo. Su
 
 ## Wiring it into Claude
 
-The template ships a project-scoped `.mcp.json` at the repo root that already points Claude Code at this server (alongside the Metals server — see [ai-assisted-dev.md](ai-assisted-dev.md)). [Project scope is designed to be checked into version control](https://code.claude.com/docs/en/mcp#project-scope), so it's committed and every clone gets the wiring for free. The relevant entry:
+The template ships a project-scoped `.mcp.json` at the repo root that already points Claude Code at this server (alongside the Metals server — see [ai-assisted-dev.md](ai-assisted-dev.md)). [Project scope is designed to be checked into version control](https://code.claude.com/docs/en/mcp#project-scope), so it's committed and every clone gets the wiring for free. The relevant entry, which `init-project.scala` names after your project:
 
 ```json
 {
@@ -80,7 +80,7 @@ A concrete prompt to paste into a fresh Claude session (the project's `.mcp.json
 > - a `scheduledAt` (Instant)
 > - a `status` enum: `Scheduled`, `InProgress`, `Completed`, `Cancelled`
 >
-> Follow the template's existing module patterns. There's a `madrileno` MCP server connected — use it as your reference. Verify with `sbt compile` when done.
+> Follow the template's existing module patterns. The template's MCP server (the `madrileno_*` tools) is connected — use it as your reference. Verify with `sbt compile` when done.
 
 With the MCP wired up, Claude's flow looks like:
 

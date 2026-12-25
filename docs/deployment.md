@@ -12,11 +12,12 @@ sbt-native-packager is enabled in `build.sbt`:
 enablePlugins(JavaServerAppPackaging)
 dockerCommands += Cmd("ARG", "BUILD_VERSION")
 dockerCommands += Cmd("ENV", "APP_VERSION=$BUILD_VERSION")
-dockerRepository    := sys.env.get("DOCKER_REPO")
-packageName         := "madrileno"
-dockerBaseImage     := "azul/zulu-openjdk:21"
+dockerRepository := sys.env.get("DOCKER_REPO")
+packageName := "madrileno"
+Docker / packageName := packageName.value.toLowerCase
+dockerBaseImage := "azul/zulu-openjdk:21"
 Docker / daemonUser := "noroot"
-dockerUpdateLatest  := true
+dockerUpdateLatest := true
 ```
 
 Two build commands cover the lifecycle:
@@ -29,7 +30,7 @@ sbt --client "Docker/publishLocal"
 DOCKER_REPO=ghcr.io/your-org sbt --client "Docker/publish"
 ```
 
-`Docker/publishLocal` produces `madrileno:1.0.0-SNAPSHOT` (matching `version` in `build.sbt`) and `madrileno:latest`. `Docker/publish` is the same plus a push to `$DOCKER_REPO/madrileno:<version>` and `$DOCKER_REPO/madrileno:latest`.
+`Docker/publishLocal` names the image after `packageName` in `build.sbt`, in lower case as Docker requires, and tags it with `version` and `latest`. `Docker/publish` is the same plus a push of both tags to `$DOCKER_REPO`.
 
 To stamp the image with a meaningful version (git SHA, semver tag, CI build number), pass it through `BUILD_VERSION`:
 
@@ -43,8 +44,8 @@ docker build --build-arg BUILD_VERSION=$(git rev-parse --short HEAD) ...
 
 - **Base**: `azul/zulu-openjdk:21`. Production-grade JDK, regular security updates, multi-arch.
 - **Daemon user**: `noroot`. The app doesn't run as root.
-- **Layout**: native-packager's standard — a launcher script under `/opt/docker/bin/madrileno`, JAR + dependencies under `/opt/docker/lib/`, configuration via JVM flags + env vars.
-- **Entry point**: `bin/madrileno`. Launches the JVM with the project's `Main`.
+- **Layout**: native-packager's standard — a launcher script under `/opt/docker/bin/`, named after the project in lower case, JAR + dependencies under `/opt/docker/lib/`, configuration via JVM flags + env vars.
+- **Entry point**: that script. Launches the JVM with the project's `Main`.
 
 The image is *not* multi-stage; it's whatever `JavaServerAppPackaging` builds plus the two extra commands for `BUILD_VERSION`. If you want a slimmer base (Alpine, distroless), swap `dockerBaseImage`. If you want a buildkit-style multi-stage build for shrink, drop the native-packager defaults and write your own `Dockerfile` referencing the universal package output (`sbt --client "Universal/packageBin"`).
 

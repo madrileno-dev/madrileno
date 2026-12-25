@@ -27,7 +27,7 @@ Run the MCP server, then work through these steps. Steps 1–2 are cheap; do the
 
 Something like this, pasted into a fresh assistant session with the MCP server running:
 
-> This project was derived from the madrileno template; `.madrileno-ref` pins where we're anchored. Use the `madrileno` MCP server to review what changed upstream since then — `madrileno_doc("updating-from-upstream")` describes the workflow. I'm mainly interested in the auth and database layers; we deleted the auction module, so skip anything auction-only. Propose which changes to port, apply the ones I approve, then bump `.madrileno-ref`.
+> This project was derived from the madrileno template; `.madrileno-ref` pins where we're anchored. Use the template's MCP server (the `madrileno_*` tools) to review what changed upstream since then — `madrileno_doc("updating-from-upstream")` describes the workflow. I'm mainly interested in the auth and database layers; we deleted the auction module, so skip anything auction-only. Propose which changes to port, apply the ones I approve, then bump `.madrileno-ref`.
 
 ## When not to port
 
