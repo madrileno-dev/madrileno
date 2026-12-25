@@ -15,5 +15,6 @@ final case class SchedulerConfig(
   maxRetries: Option[Int] = None,
   overdueAfter: Duration = 5.minutes,
   deleteUnresolvedAfter: FiniteDuration = 14.days,
+  capturePayloads: Boolean = false,
   schedulerName: Option[String] = None)
     derives ConfigReader

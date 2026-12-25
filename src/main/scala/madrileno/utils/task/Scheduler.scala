@@ -196,13 +196,13 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
   ): IO[Unit] = {
     val taskId     = task.taskId
     val nameAttr   = Attribute("task.name", task.descriptor.taskName)
-    val payload    = SanitizedJson(task.descriptor.encoder(task.payload)).noSpaces
+    val payload    = task.descriptor.encoder(task.payload)
     val attributes = Seq(
       nameAttr,
       Attribute("task.instance", task.taskInstance),
       Attribute("task.version", task.version),
       Attribute("task.priority", task.priority.toLong),
-      Attribute("task.payload", payload)
+      Attribute("task.payload", (if (config.capturePayloads) payload else SanitizedJson(payload)).noSpaces)
     ) ++ task.consecutiveFailures.map(f => Attribute("task.consecutive_failures", f.toLong))
 
     val heartbeat = Resource.make(heartbeatLoop(repository, task).start)(_.cancel)

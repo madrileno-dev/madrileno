@@ -2,6 +2,7 @@ package madrileno.utils.task
 
 import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.{Clock, IO}
+import cats.syntax.all.*
 import io.opentelemetry.sdk.trace.data.SpanData
 import madrileno.support.{RecordingTracer, TestTransactor}
 import org.scalatest.matchers.should.Matchers
@@ -106,14 +107,18 @@ class SchedulerTracingSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
       }
     }
 
-    "sanitize the payload on the execution span, also when it can't be read" in {
+    "sanitize the payload on the execution span unless payload capture is on, also when it can't be read" in {
       val queued   = Task.oneTime(TaskDescriptor[Map[String, Map[String, String]]]("test-sanitized"))(_ => IO.unit)
       val outdated = Task.oneTime(TaskDescriptor[Map[String, Map[String, Int]]]("test-sanitized"))(_ => IO.unit)
 
-      def executionOf(registered: OneTimeTask[?], instance: String): IO[SpanData] =
+      def executionOf(
+        registered: OneTimeTask[?],
+        instance: String,
+        schedulerConfig: SchedulerConfig = config
+      ): IO[SpanData] =
         RecordingTracer.create.flatMap { recorder =>
           tracedTransactor(recorder.tracerProvider).use { tx =>
-            val scheduler = Scheduler(tx, config)(using Clock[IO], recorder.context)
+            val scheduler = Scheduler(tx, schedulerConfig)(using Clock[IO], recorder.context)
             tx.inSession(scheduler.client.schedule(queued.instance(instance, Map("body" -> Map("ann@example.com" -> "reset-token"))))) *>
               scheduler.run(oneTimeTasks = List(registered)).surround(awaitSpan(recorder, "scheduler.execute test-sanitized"))
           }
@@ -122,10 +127,12 @@ class SchedulerTracingSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
       for {
         readable   <- executionOf(queued, "readable")
         unreadable <- executionOf(outdated, "unreadable")
+        captured   <- List(queued, outdated).traverse(executionOf(_, "captured", config.copy(capturePayloads = true)))
       } yield {
         List(readable, unreadable).map(RecordingTracer.stringAttribute(_, "task.payload")) shouldBe List.fill(2)(
           Some("""{"body":{"<key 1>":"<string 11>"}}""")
         )
+        captured.map(RecordingTracer.stringAttribute(_, "task.payload")) shouldBe List.fill(2)(Some("""{"body":{"ann@example.com":"reset-token"}}"""))
         unreadable.getEvents.asScala.map(_.getName) should contain("exception")
         unreadable.getStatus.getDescription should include(".body.<key>")
         (unreadable.getAttributes.toString + unreadable.getEvents.toString + unreadable.getStatus.toString) should (not include "reset-token" and not include "ann@example.com")
