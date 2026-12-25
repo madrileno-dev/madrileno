@@ -99,6 +99,16 @@ class SchedulerRecoverySpec extends AsyncWordSpec with AsyncIOSpec with Matchers
       }) { case (logger, appender) => IO { logger.detachAppender(appender); appender.stop() } }
       .map(_._2)
 
+  private def awaitLoggedFailures(appender: ListAppender[ILoggingEvent], taskName: String): IO[List[String]] = {
+    val failures = IO(
+      appender
+        .synchronized(appender.list.asScala.toList)
+        .filter(_.getFormattedMessage.contains(taskName))
+        .flatMap(event => Option(event.getThrowableProxy).map(cause => s"${event.getFormattedMessage}: ${cause.getMessage}"))
+    )
+    waitUntil(failures.map(_.nonEmpty)) *> failures
+  }
+
   "Scheduler" should {
     "leave a due row of a task it doesn't know for an instance that does" in {
       for {
@@ -207,20 +217,13 @@ class SchedulerRecoverySpec extends AsyncWordSpec with AsyncIOSpec with Matchers
 
     "log where a payload can't be read, but not what it holds" in {
       val task = Task.oneTime(TaskDescriptor[Map[String, Map[String, Int]]]("recovery-secret"))(_ => IO.unit)
-      def failures(appender: ListAppender[ILoggingEvent]): IO[List[String]] =
-        IO(
-          appender
-            .synchronized(appender.list.asScala.toList)
-            .filter(_.getFormattedMessage.contains(task.descriptor.taskName))
-            .flatMap(event => Option(event.getThrowableProxy).map(cause => s"${event.getFormattedMessage}: ${cause.getMessage}"))
-        )
       schedulerLog.use { appender =>
         for {
           now <- Clock[IO].realTimeInstant
           _   <-
             insertRow(rowFor(task.descriptor.taskName, "one", Json.obj("body" -> Json.obj("ann@example.com" -> Json.fromString("reset-token"))), now))
           logged <- Scheduler(transactor, config).run(oneTimeTasks = List(task)).surround {
-                      waitUntil(failures(appender).map(_.nonEmpty)) *> failures(appender)
+                      awaitLoggedFailures(appender, task.descriptor.taskName)
                     }
         } yield {
           logged.head should include(".body.<key>")
@@ -243,6 +246,34 @@ class SchedulerRecoverySpec extends AsyncWordSpec with AsyncIOSpec with Matchers
              }
         ran <- executed.get
       } yield ran shouldBe List(7)
+    }
+
+    "log what a decoder threw, but not the value it threw on" in {
+      val throwing = Decoder.decodeString.map(_.toInt)
+      val task     = Task.oneTime(TaskDescriptor[Int]("recovery-throwing-secret")(using summon, throwing))(_ => IO.unit)
+      schedulerLog.use { appender =>
+        for {
+          now    <- Clock[IO].realTimeInstant
+          _      <- insertRow(rowFor(task.descriptor.taskName, "one", Json.fromString("reset-token"), now))
+          logged <- Scheduler(transactor, config).run(oneTimeTasks = List(task)).surround {
+                      awaitLoggedFailures(appender, task.descriptor.taskName)
+                    }
+        } yield {
+          logged.head should include("java.lang.NumberFormatException")
+          logged.mkString should not include "reset-token"
+        }
+      }
+    }
+
+    "count a task that throws before it returns its IO as a failed run" in {
+      val task = Task.oneTime(TaskDescriptor[Int]("recovery-throwing-task"))(_ => throw new IllegalStateException("thrown outside IO"))
+      for {
+        now <- Clock[IO].realTimeInstant
+        _   <- insertRow(rowFor(task.descriptor.taskName, "one", Json.fromInt(7), now))
+        _   <- Scheduler(transactor, config.copy(maxRetries = None)).run(oneTimeTasks = List(task)).surround {
+               waitUntil(findRow(task.descriptor.taskName, "one").map(_.exists(_.consecutiveFailures.exists(_ >= 2))))
+             }
+      } yield succeed
     }
 
     "keep a row whose payload it can't read past the retry limit, since onAbandon can't run without the payload" in {

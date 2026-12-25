@@ -194,15 +194,20 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
     task: Task[A],
     meters: SchedulerMeters
   ): IO[Unit] = {
-    val taskId     = task.taskId
-    val nameAttr   = Attribute("task.name", task.descriptor.taskName)
-    val payload    = task.descriptor.encoder(task.payload)
+    val taskId   = task.taskId
+    val nameAttr = Attribute("task.name", task.descriptor.taskName)
+    val payload  = Either
+      .catchNonFatal(task.descriptor.encoder(task.payload))
+      .fold(
+        thrown => s"<encoder threw ${thrown.getClass.getName}>",
+        encoded => (if (config.capturePayloads) encoded else SanitizedJson(encoded)).noSpaces
+      )
     val attributes = Seq(
       nameAttr,
       Attribute("task.instance", task.taskInstance),
       Attribute("task.version", task.version),
       Attribute("task.priority", task.priority.toLong),
-      Attribute("task.payload", (if (config.capturePayloads) payload else SanitizedJson(payload)).noSpaces)
+      Attribute("task.payload", payload)
     ) ++ task.consecutiveFailures.map(f => Attribute("task.consecutive_failures", f.toLong))
 
     val heartbeat = Resource.make(heartbeatLoop(repository, task).start)(_.cancel)
@@ -217,7 +222,7 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
       .build
       .use { span =>
         heartbeat.surround {
-          task.execution(task).attempt.flatMap {
+          IO.defer(task.execution(task)).attempt.flatMap {
             case Right(result) =>
               onSuccess(repository, task, result, meters)
                 .handleErrorWith { e =>
