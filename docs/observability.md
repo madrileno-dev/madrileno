@@ -103,7 +103,7 @@ For outbound HTTP, the `traceparent` W3C header is still injected via `tracer.pr
 
 ### Who a line is about
 
-`ApplicationLoader.routes` runs the authenticated part of the route tree in `telemetryContext.fields.scope(Map("user_id" -> …))`. `LoggingSupport.logger` adds the fields of the current scope to the MDC, so services and repositories don't log the user themselves: every line of that request has `user_id=…`, down to the response line. Lines of signed-out requests, tasks and background loops have `user_id=-`; a task that works on behalf of a user should say which one in its message.
+`ApplicationLoader.routes` runs the authenticated part of the route tree in `telemetryContext.fields.scope(Map("user_id" -> …))`. `LoggingSupport.logger` adds the fields of the current scope to the MDC, so services and repositories don't log the user themselves: every line after the sign-in check has `user_id=…`, down to the response line. The request line of a request without a body comes before that check; find it by `trace_id`. Lines of signed-out requests, tasks and background loops have `user_id=-`; a task that works on behalf of a user should say which one in its message.
 
 Use `fields.scope` for anything else that a whole unit of work shares, such as a tenant. A scope replaces the fields of the one around it.
 

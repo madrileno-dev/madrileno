@@ -37,8 +37,14 @@ class PersonalDataStaysOutOfLogsSpec extends AsyncWordSpec with AsyncIOSpec with
     call(Request[IO](Method.POST, Uri.unsafeFromString("/v1/auth/oidc/test-oidc")).withEntity(AuthWithOidcRequest("test-token")))
       .flatMap(_.as[AuthenticatedResponse])
 
-  private def getAs(session: AuthenticatedResponse, path: String): IO[Response[IO]] =
-    call(Request[IO](Method.GET, Uri.unsafeFromString(path)).putHeaders(Authorization(Credentials.Token(AuthScheme.Bearer, session.jwt.unwrap))))
+  private def getAs(session: AuthenticatedResponse, path: String): IO[Response[IO]] = requestAs(session, Method.GET, path)
+
+  private def requestAs(
+    session: AuthenticatedResponse,
+    method: Method,
+    path: String
+  ): IO[Response[IO]] =
+    call(Request[IO](method, Uri.unsafeFromString(path)).putHeaders(Authorization(Credentials.Token(AuthScheme.Bearer, session.jwt.unwrap))))
 
   private def userOf(event: ILoggingEvent): Option[String] = Option(event.getMDCPropertyMap.get("user_id"))
 
@@ -59,6 +65,19 @@ class PersonalDataStaysOutOfLogsSpec extends AsyncWordSpec with AsyncIOSpec with
           lines.exists(_.contains("\"emailAddress\":\"REDACTED\"")) shouldBe true
           lines.exists(_.contains("page=2")) shouldBe true
           lines.exists(line => line.contains("Created new user") && line.contains(me.id.toString)) shouldBe true
+        }
+    }
+
+    "carry the id of the signed-in user on the lines that services write" in {
+      val session = TestData.randomUuid()
+      LogCapture
+        .during(for {
+          ann   <- signIn
+          annId <- getAs(ann, "/v1/users/me").flatMap(_.as[UserDto]).map(_.id.toString)
+          _     <- requestAs(ann, Method.DELETE, s"/v1/auth/sessions/$session")
+        } yield annId)
+        .asserting { case (annId, logged) =>
+          logged.filter(_.getFormattedMessage.startsWith(s"Session $session")).map(userOf) shouldBe List(Some(annId))
         }
     }
 
