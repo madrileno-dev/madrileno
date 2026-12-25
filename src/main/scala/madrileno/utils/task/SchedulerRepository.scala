@@ -12,6 +12,7 @@ import skunk.implicits.*
 import skunk.{Codec, Session}
 
 import java.time.Instant
+import scala.util.control.NoStackTrace
 
 private[task] final case class TaskRow(
   taskName: String,
@@ -127,6 +128,19 @@ private[task] class SchedulerRepository(
   customTasks: List[CustomTask[?]]
 )(using clock: Clock[IO])
     extends ClientSchedulerRepository {
+  private val reconstructByName: Map[String, TaskRow => Task[?]] =
+    (startTasks.map { t =>
+      t.descriptor.taskName -> ((row: TaskRow) => reconstructTask(row, t.descriptor, t.execution, _ => t.schedule, t.maxRetries, t.onAbandon))
+    } ++ customTasks.map { t =>
+      t.descriptor.taskName -> ((row: TaskRow) =>
+        reconstructTask(row, t.descriptor, t.execution, v => Schedule.NextAt(row.nextExecution, v), t.maxRetries, t.onAbandon)
+      )
+    } ++ oneTimeTasks.map { t =>
+      t.descriptor.taskName -> ((row: TaskRow) => reconstructTask(row, t.descriptor, t.execution, _ => Schedule.Once, t.maxRetries, t.onAbandon))
+    }).toMap
+
+  private val registeredNames: List[String] = reconstructByName.keys.toList
+
   def registerOnStartup[A](task: Task[A]): DB[Boolean] = {
     val session = summon[Session[IO]]
 
@@ -234,47 +248,45 @@ private[task] class SchedulerRepository(
     descriptor: TaskDescriptor[A],
     execution: Task[A] => IO[Unit | A | Schedule.NextAt[A]],
     schedule: A => Schedule,
-    scheduledAt: Option[Instant],
     maxRetries: Option[Int],
     onAbandon: Option[Task[A] => DBInTransaction[Unit]]
-  ): Option[Task[?]] = {
-    descriptor.decoder.decodeJson(row.taskData) match {
-      case Right(value) =>
-        Some(
-          Task(
-            taskInstance = row.taskInstance,
-            descriptor = descriptor,
-            payload = value,
-            execution = execution,
-            version = row.version,
-            priority = row.priority,
-            schedule = schedule(value),
-            consecutiveFailures = row.consecutiveFailures,
-            scheduledAt = scheduledAt,
-            maxRetries = maxRetries,
-            onAbandon = onAbandon,
-            traceParent = row.traceParent
-          )
+  ): Task[?] =
+    Either.catchNonFatal(descriptor.decoder.decodeJson(row.taskData)) match {
+      case Right(Right(value)) =>
+        Task(
+          taskInstance = row.taskInstance,
+          descriptor = descriptor,
+          payload = value,
+          execution = execution,
+          version = row.version,
+          priority = row.priority,
+          schedule = schedule(value),
+          consecutiveFailures = row.consecutiveFailures,
+          scheduledAt = Some(row.nextExecution),
+          maxRetries = maxRetries,
+          onAbandon = onAbandon,
+          traceParent = row.traceParent
         )
-      case Left(_) =>
-        None
+      case Right(Left(failure)) => unreadableTask(row, s"at ${failure.pathToRootString.filter(_.nonEmpty).getOrElse("the top level")}")
+      case Left(thrown)         => unreadableTask(row, s"since its decoder threw ${thrown.getClass.getName}")
     }
-  }
 
-  private def deletePoisonRow(row: TaskRow): DB[Unit] = {
-    val session = summon[Session[IO]]
-    val command =
-      sql"""DELETE FROM ${table.n}
-      WHERE ${table.taskName.n} = ${table.taskName.c}
-        AND ${table.taskInstance.n} = ${table.taskInstance.c}
-        AND ${table.version.n} = ${table.version.c}
-     """.command
-    session
-      .execute(command)((row.taskName, row.taskInstance, row.version))
-      .void
-  }
+  private def unreadableTask(row: TaskRow, reason: String): Task[Json] =
+    Task(
+      taskInstance = row.taskInstance,
+      descriptor = TaskDescriptor[Json](row.taskName),
+      payload = row.taskData,
+      execution = _ => IO.raiseError(UnreadableTaskPayload(reason)),
+      version = row.version,
+      priority = row.priority,
+      schedule = Schedule.Once,
+      consecutiveFailures = row.consecutiveFailures,
+      scheduledAt = Some(row.nextExecution),
+      maxRetries = Some(Int.MaxValue),
+      traceParent = row.traceParent
+    )
 
-  def pickAndMark(limit: Int): DB[(List[Task[?]], List[String])] = {
+  def pickAndMark(limit: Int): DB[List[Task[?]]] = {
     val session = summon[Session[IO]]
 
     clock.realTimeInstant.flatMap { now =>
@@ -288,7 +300,9 @@ private[task] class SchedulerRepository(
           WHERE (st1.${table.taskName.n}, st1.${table.taskInstance.n}) IN (
             SELECT st2.${table.taskName.n}, st2.${table.taskInstance.n}
             FROM ${table.n} st2
-            WHERE st2.${table.picked.n} = false AND st2.${table.nextExecution.n} <= ${table.nextExecution.c}
+            WHERE st2.${table.picked.n} = false
+              AND st2.${table.nextExecution.n} <= ${table.nextExecution.c}
+              AND st2.${table.taskName.n} = ANY(${table.listOf(table.taskName.c)})
             ORDER BY st2.${table.priority.n} DESC, st2.${table.nextExecution.n} ASC
             FOR UPDATE SKIP LOCKED
             LIMIT $int4
@@ -296,43 +310,26 @@ private[task] class SchedulerRepository(
     )
     SELECT * FROM locked_executions ORDER BY ${table.priority.n} DESC, ${table.nextExecution.n} ASC
        """.query(table.c).withQuerySummary("scheduler.pick")
-      session.execute(query)((Some(schedulerName), Some(now), now, limit)).flatMap { rows =>
-        val (failures, successes) = rows.partitionMap { row =>
-          val found = oneTimeTasks
-            .find(_.descriptor.taskName == row.taskName)
-            .flatMap { t =>
-              reconstructTask(row, t.descriptor, t.execution, _ => Schedule.Once, Some(row.nextExecution), t.maxRetries, t.onAbandon)
-            }
-            .orElse {
-              customTasks
-                .find(_.descriptor.taskName == row.taskName)
-                .flatMap { t =>
-                  reconstructTask(
-                    row,
-                    t.descriptor,
-                    t.execution,
-                    v => Schedule.NextAt(row.nextExecution, v),
-                    Some(row.nextExecution),
-                    t.maxRetries,
-                    t.onAbandon
-                  )
-                }
-            }
-            .orElse {
-              startTasks
-                .find(_.descriptor.taskName == row.taskName)
-                .flatMap { t =>
-                  reconstructTask(row, t.descriptor, t.execution, _ => t.schedule, Some(row.nextExecution), t.maxRetries, t.onAbandon)
-                }
-            }
-
-          found.toRight(row)
-        }
-
-        failures.traverse(deletePoisonRow).as((successes, failures.map(r => s"${r.taskName}/${r.taskInstance}")))
-      }
+      session
+        .execute(query)((Some(schedulerName), Some(now), now, registeredNames, limit))
+        .map(_.flatMap(row => reconstructByName.get(row.taskName).map(_(row))))
     }
   }
+
+  def unresolvedTaskNames(dueBefore: Instant): DB[List[String]] =
+    summon[Session[IO]].execute(sql"""SELECT DISTINCT ${table.taskName.n} FROM ${table.n}
+        WHERE ${table.picked.n} = false
+          AND ${table.nextExecution.n} <= ${table.nextExecution.c}
+          AND ${table.taskName.n} <> ALL(${table.listOf(table.taskName.c)})
+       """.query(table.taskName.c))((dueBefore, registeredNames))
+
+  def deleteUnresolved(dueBefore: Instant): DB[List[String]] =
+    summon[Session[IO]].execute(sql"""DELETE FROM ${table.n}
+        WHERE ${table.picked.n} = false
+          AND ${table.nextExecution.n} <= ${table.nextExecution.c}
+          AND ${table.taskName.n} <> ALL(${table.listOf(table.taskName.c)})
+        RETURNING ${table.taskName.n}
+       """.query(table.taskName.c))((dueBefore, registeredNames))
 
   def reviveStaleExecutions(staleThreshold: Instant): DB[Int] = {
     val session = summon[Session[IO]]
@@ -355,3 +352,5 @@ private[task] class SchedulerRepository(
   }
 
 }
+
+private[task] final case class UnreadableTaskPayload(reason: String) extends RuntimeException(s"payload can't be read $reason") with NoStackTrace

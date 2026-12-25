@@ -10,19 +10,21 @@ import org.typelevel.otel4s.metrics.{Counter, Meter, UpDownCounter}
 import org.typelevel.otel4s.trace.StatusCode
 
 import java.net.InetAddress
+import java.time.Instant
 
 class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfig())(using Clock[IO], TelemetryContext) extends LoggingSupport {
 
   val client: SchedulerClient = new SchedulerClient(new ClientSchedulerRepository(), transactor, config)
 
-  private val concurrency          = config.concurrency
-  private val pollingInterval      = config.pollingInterval
-  private val heartbeatInterval    = config.heartbeatInterval
-  private val missedHeartbeatLimit = config.missedHeartbeatLimit
-  private val retryBaseDelay       = config.retryBaseDelay
-  private val retryBackoffRate     = config.retryBackoffRate
-  private val retryMaxDelay        = config.retryMaxDelay
-  private val maxRetries           = config.maxRetries
+  private val concurrency           = config.concurrency
+  private val pollingInterval       = config.pollingInterval
+  private val heartbeatInterval     = config.heartbeatInterval
+  private val missedHeartbeatLimit  = config.missedHeartbeatLimit
+  private val retryBaseDelay        = config.retryBaseDelay
+  private val retryBackoffRate      = config.retryBackoffRate
+  private val retryMaxDelay         = config.retryMaxDelay
+  private val maxRetries            = config.maxRetries
+  private val deleteUnresolvedAfter = config.deleteUnresolvedAfter
 
   private val schedulerNameToUse: IO[String] = config.schedulerName match {
     case Some(name) => IO.pure(name)
@@ -58,7 +60,7 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
     val repository = new SchedulerRepository(schedulerName, startTasks, oneTimeTasks, customTasks)
     logger.info(
       s"Starting scheduler with concurrency=$concurrency, pollingInterval=$pollingInterval, heartbeatInterval=$heartbeatInterval, missedHeartbeatLimit=$missedHeartbeatLimit, " +
-        s"retryBaseDelay=$retryBaseDelay, retryBackoffRate=$retryBackoffRate, retryMaxDelay=$retryMaxDelay, maxRetries=$maxRetries, " +
+        s"retryBaseDelay=$retryBaseDelay, retryBackoffRate=$retryBackoffRate, retryMaxDelay=$retryMaxDelay, maxRetries=$maxRetries, deleteUnresolvedAfter=$deleteUnresolvedAfter, " +
         s"initial tasks=${startTasks.map(_.taskId)}, " +
         s"registered one time tasks=${oneTimeTasks.map(_.descriptor.taskName)}, registered custom tasks=${customTasks.map(_.descriptor.taskName)}"
     ) *>
@@ -246,43 +248,65 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
     executeAndComplete(repository, task, meters).guarantee(sem.release)
   }
 
-  private def deadExecutionDetectionLoop(repository: SchedulerRepository, meters: SchedulerMeters) = {
+  private def sweepLoop(repository: SchedulerRepository, meters: SchedulerMeters) = {
     val deadThresholdMillis = heartbeatInterval.toMillis * missedHeartbeatLimit
     val detectionInterval   = heartbeatInterval * 2
 
-    val sweep: IO[Unit] =
-      summon[TelemetryContext].tracer.span("scheduler.sweep").use { span =>
-        Clock[IO].realTimeInstant.flatMap { now =>
-          val staleThreshold = now.minusMillis(deadThresholdMillis)
-          transactor
-            .inSession {
-              repository.reviveStaleExecutions(staleThreshold)
-            }
-            .flatMap { revived =>
-              span.addAttribute(Attribute("scheduler.revived", revived.toLong)) *> {
-                if (revived > 0)
-                  meters.revived.add(revived.toLong) *>
-                    logger.warn(s"Revived $revived dead execution(s) with heartbeat older than $staleThreshold")
-                else
-                  IO.unit
-              }
-            }
-        }
+    def reportRevived(revived: Int, staleThreshold: Instant): IO[Unit] =
+      IO.whenA(revived > 0) {
+        meters.revived.add(revived.toLong) *>
+          logger.warn(s"Revived $revived dead execution(s) with heartbeat older than $staleThreshold")
       }
 
-    val oneCheck: IO[Unit] =
-      sweep.handleErrorWith { e =>
-        logger.error(e)("Error during dead execution detection")
-      } *> IO.sleep(detectionInterval)
+    def reportDeleted(deleted: List[String]): IO[Unit] =
+      IO.whenA(deleted.nonEmpty) {
+        val counts = deleted.groupBy(identity).map { case (name, rows) => s"$name (${rows.size})" }.toList.sorted
+        meters.unresolvedDeleted.add(deleted.size.toLong) *>
+          logger.error(s"Deleted rows due longer than $deleteUnresolvedAfter whose task isn't registered here: ${counts.mkString(", ")}")
+      }
 
-    oneCheck.foreverM.background
+    def reportUnresolved(names: List[String]): IO[Unit] =
+      IO.whenA(names.nonEmpty) {
+        logger.warn(
+          s"Due rows whose task isn't registered here: ${names.sorted.mkString(", ")}. " +
+            s"They wait for an instance that has the task and are deleted once due longer than $deleteUnresolvedAfter"
+        )
+      }
+
+    def sweep(alreadyReported: Set[String]): IO[Set[String]] =
+      summon[TelemetryContext].tracer.span("scheduler.sweep").use { span =>
+        for {
+          now <- Clock[IO].realTimeInstant
+          staleThreshold = now.minusMillis(deadThresholdMillis)
+          swept <- transactor.inSession {
+                     (
+                       repository.reviveStaleExecutions(staleThreshold),
+                       repository.deleteUnresolved(now.minusMillis(deleteUnresolvedAfter.toMillis)),
+                       repository.unresolvedTaskNames(now)
+                     ).tupled
+                   }
+          (revived, deleted, unresolved) = swept
+          _ <- span.addAttributes(Attribute("scheduler.revived", revived.toLong), Attribute("scheduler.unresolved_deleted", deleted.size.toLong))
+          _ <- reportRevived(revived, staleThreshold)
+          _ <- reportDeleted(deleted)
+          _ <- reportUnresolved(unresolved.filterNot(alreadyReported))
+        } yield alreadyReported ++ unresolved
+      }
+
+    Set
+      .empty[String]
+      .iterateForeverM { alreadyReported =>
+        sweep(alreadyReported)
+          .handleErrorWith(e => logger.error(e)("Error during the scheduler sweep").as(alreadyReported)) <* IO.sleep(detectionInterval)
+      }
+      .background
   }
 
   private def mainLoop(repository: SchedulerRepository, meters: SchedulerMeters): Resource[IO, Unit] =
     for {
       sem <- Resource.eval(Semaphore[IO](concurrency.toLong))
       sup <- Supervisor[IO]
-      _   <- deadExecutionDetectionLoop(repository, meters)
+      _   <- sweepLoop(repository, meters)
       _   <- pollLoop(repository, sem, sup, meters)
     } yield ()
 
@@ -300,15 +324,9 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
              summon[TelemetryContext].tracer
                .noopScope(transactor.inSession(repository.pickAndMark(reserved)))
                .recoverWith { case t =>
-                 logger.error(t)("Error while picking tasks") *>
-                   IO.pure((Nil, Nil))
+                 logger.error(t)("Error while picking tasks").as(Nil)
                }
-               .flatMap { case (tasks, unreconstructable) =>
-                 val logUnreconstructable =
-                   if (unreconstructable.nonEmpty)
-                     meters.unreconstructable.add(unreconstructable.size.toLong) *>
-                       logger.error(s"Failed to reconstruct tasks (decode error or unknown), deleted: ${unreconstructable.mkString(", ")}")
-                   else IO.unit
+               .flatMap { tasks =>
                  val used   = tasks.size
                  val unused = reserved - used
 
@@ -323,7 +341,7 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
                  val sleepIfIdle =
                    if (used >= reserved) IO.unit else IO.sleep(pollingInterval)
 
-                 logUnreconstructable *> startWorkers *> releaseSurplus *> sleepIfIdle
+                 startWorkers *> releaseSurplus *> sleepIfIdle
                }
            }
     } yield ()).foreverM.background
@@ -334,7 +352,7 @@ private final case class SchedulerMeters(
   executions: Counter[IO, Long],
   inFlight: UpDownCounter[IO, Long],
   revived: Counter[IO, Long],
-  unreconstructable: Counter[IO, Long])
+  unresolvedDeleted: Counter[IO, Long])
 
 private object SchedulerMeters {
   def create(meter: Meter[IO]): IO[SchedulerMeters] =
@@ -342,6 +360,6 @@ private object SchedulerMeters {
       executions        <- meter.counter[Long]("scheduler.executions").create
       inFlight          <- meter.upDownCounter[Long]("scheduler.in_flight").create
       revived           <- meter.counter[Long]("scheduler.revived").create
-      unreconstructable <- meter.counter[Long]("scheduler.unreconstructable").create
-    } yield SchedulerMeters(executions, inFlight, revived, unreconstructable)
+      unresolvedDeleted <- meter.counter[Long]("scheduler.unresolved_deleted").create
+    } yield SchedulerMeters(executions, inFlight, revived, unresolvedDeleted)
 }

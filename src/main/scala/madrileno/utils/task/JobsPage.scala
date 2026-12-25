@@ -39,7 +39,7 @@ object JobsPage {
             s"Orphaned rows (${report.orphaned.size})",
             "",
             Some(
-              "Rows whose task_name is not registered in the running app — usually tasks renamed or removed in code. The scheduler clears these lazily on pick."
+              "Rows whose task_name is not registered in the running app — usually tasks renamed or removed in code. They wait for an instance that has the task and are deleted once due longer than delete-unresolved-after."
             ),
             report.orphaned
           )
