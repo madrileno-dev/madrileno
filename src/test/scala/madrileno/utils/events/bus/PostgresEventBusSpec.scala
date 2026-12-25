@@ -17,6 +17,7 @@ import org.typelevel.otel4s.metrics.Meter
 import org.typelevel.otel4s.trace.Tracer
 import skunk.data.{Identifier, Notification}
 
+import java.net.ConnectException
 import scala.concurrent.duration.*
 
 class PostgresEventBusSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with TestTransactor {
@@ -114,7 +115,7 @@ class PostgresEventBusResilienceSpec extends AsyncWordSpec with AsyncIOSpec with
     override def notify(channel: Identifier, payload: String): IO[Unit]                                      = delegate.notify(channel, payload)
     override def listen(channel: Identifier, maxQueued: Int): Resource[IO, Stream[IO, Notification[String]]] =
       Resource.eval(failures.modify(n => (n - 1, n))).flatMap { remaining =>
-        if (remaining > 0) Resource.eval(IO.raiseError(new RuntimeException("simulated LISTEN failure")))
+        if (remaining > 0) Resource.eval(IO.raiseError(new ConnectException("Connection refused")))
         else delegate.listen(channel, maxQueued)
       }
   }

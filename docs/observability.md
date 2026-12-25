@@ -118,7 +118,7 @@ There's a non-tracing variant for callers who don't have a `TelemetryContext`: `
 | `INFO`  | A normal event worth finding later, client mistakes included. | An auction closed, a refused login, a caller over a rate limit |
 | `DEBUG` | Routine detail. | An expired bearer token, request and response lines |
 
-A problem that repeats, such as a lost connection retried every second, is logged when it starts and when it is over. `OutageLog` keeps that state: call `failed` with the error and `recovered` after a success. A new kind of error during the same outage is logged too.
+A problem that repeats, such as a lost connection retried every second, is logged when it starts, every five minutes while it lasts, and when it is over. `OutageLog` keeps that state: call `failed` with the error and `recovered` after a success. A new kind of error during the same outage is logged at once. A loop that depends on the database logs a `DatabaseUnavailable` as `WARN`, since it passes, and any other error as `ERROR`.
 
 ## Postgres query telemetry
 

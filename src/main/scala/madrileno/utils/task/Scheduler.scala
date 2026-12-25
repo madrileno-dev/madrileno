@@ -3,7 +3,7 @@ package madrileno.utils.task
 import cats.effect.std.{Semaphore, Supervisor}
 import cats.effect.{Clock, IO, Resource}
 import cats.syntax.all.*
-import madrileno.utils.db.transactor.{DB, Transactor}
+import madrileno.utils.db.transactor.{DB, DatabaseUnavailable, Transactor}
 import madrileno.utils.observability.{LoggingSupport, OutageLog, TelemetryContext}
 import org.typelevel.otel4s.Attribute
 import org.typelevel.otel4s.metrics.{Counter, Meter, UpDownCounter}
@@ -331,7 +331,13 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
                .noopScope(transactor.inSession(repository.pickAndMark(reserved)))
                .flatTap(_ => outage.recovered(logger.info("The scheduler is picking tasks again")))
                .recoverWith { case t =>
-                 outage.failed(t)(logger.warn(t)(s"Error while picking tasks, trying again every $pollingInterval")).as(Nil)
+                 val message = s"Error while picking tasks, trying again every $pollingInterval"
+                 outage
+                   .failed(t)(t match {
+                     case DatabaseUnavailable() => logger.warn(t)(message)
+                     case _                     => logger.error(t)(message)
+                   })
+                   .as(Nil)
                }
                .flatMap { tasks =>
                  val used   = tasks.size

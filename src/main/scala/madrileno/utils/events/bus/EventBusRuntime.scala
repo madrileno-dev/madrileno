@@ -7,7 +7,7 @@ import fs2.Stream
 import fs2.concurrent.Topic
 import io.circe.parser
 import madrileno.utils.async.Memoize
-import madrileno.utils.db.transactor.Transactor
+import madrileno.utils.db.transactor.{DatabaseUnavailable, Transactor}
 import madrileno.utils.events.EventCodec
 import madrileno.utils.observability.{LoggingSupport, OutageLog, TelemetryContext}
 import org.typelevel.otel4s.Attribute
@@ -96,8 +96,12 @@ object EventBusRuntime {
               .drain
         }
         .handleErrorWith { t =>
+          val message = s"LISTEN on $name dropped, reconnecting every second"
           resetListenerReadyIfCompleted *>
-            outage.failed(t)(logger.warn(t)(s"LISTEN on $name dropped, reconnecting every second")) *>
+            outage.failed(t)(t match {
+              case DatabaseUnavailable() => logger.warn(t)(message)
+              case _                     => logger.error(t)(message)
+            }) *>
             IO.sleep(1.second)
         }
 
