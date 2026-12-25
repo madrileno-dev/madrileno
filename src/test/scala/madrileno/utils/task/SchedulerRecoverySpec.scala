@@ -3,7 +3,7 @@ package madrileno.utils.task
 import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.{Clock, IO, Ref, Resource}
 import cats.syntax.all.*
-import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.classic.spi.{ILoggingEvent, ThrowableProxyUtil}
 import ch.qos.logback.classic.{Level, LoggerContext}
 import ch.qos.logback.core.read.ListAppender
 import io.circe.{Decoder, Encoder, Json}
@@ -104,7 +104,7 @@ class SchedulerRecoverySpec extends AsyncWordSpec with AsyncIOSpec with Matchers
       appender
         .synchronized(appender.list.asScala.toList)
         .filter(_.getFormattedMessage.contains(taskName))
-        .flatMap(event => Option(event.getThrowableProxy).map(cause => s"${event.getFormattedMessage}: ${cause.getMessage}"))
+        .flatMap(event => Option(event.getThrowableProxy).map(thrown => s"${event.getFormattedMessage}: ${ThrowableProxyUtil.asString(thrown)}"))
     )
     waitUntil(failures.map(_.nonEmpty)) *> failures
   }

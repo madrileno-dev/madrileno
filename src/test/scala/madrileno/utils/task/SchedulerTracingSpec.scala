@@ -45,6 +45,8 @@ class SchedulerTracingSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
       case _                               => IO.sleep(50.millis) *> awaitHeartbeats(recorder, count, remaining - 50.millis)
     }
 
+  private def everythingOn(span: SpanData): String = span.getAttributes.toString + span.getEvents.toString + span.getStatus.toString
+
   "Scheduler tracing" should {
     "keep a payload out of the error and the span of a statement the database rejects" in {
       val task = Task.oneTime(TaskDescriptor[String]("tracing-rejected"))(_ => IO.unit)
@@ -158,7 +160,7 @@ class SchedulerTracingSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
         captured.map(RecordingTracer.stringAttribute(_, "task.payload")) shouldBe List.fill(2)(Some("""{"body":{"ann@example.com":"reset-token"}}"""))
         unreadable.getEvents.asScala.map(_.getName) should contain("exception")
         unreadable.getStatus.getDescription should include(".body.<key>")
-        (unreadable.getAttributes.toString + unreadable.getEvents.toString + unreadable.getStatus.toString) should (not include "reset-token" and not include "ann@example.com")
+        everythingOn(unreadable) should (not include "reset-token" and not include "ann@example.com")
       }
     }
 
@@ -185,6 +187,7 @@ class SchedulerTracingSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
       } yield {
         ran shouldBe List(7)
         RecordingTracer.stringAttribute(span, "task.payload") shouldBe Some("<encoder threw java.lang.IllegalStateException>")
+        everythingOn(span) should not include "can't write"
       }
     }
   }
