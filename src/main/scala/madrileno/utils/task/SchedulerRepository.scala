@@ -65,7 +65,7 @@ object TaskRow {
 object TaskRowTable extends Table[TaskRow]("scheduled_task") {
   val taskName: Column[String]                 = column("task_name", text)
   val taskInstance: Column[String]             = column("task_instance", text)
-  val taskData: Column[Json]                   = column("task_data", jsonb)
+  val taskData: Column[Json]                   = column("task_data", jsonb.redacted)
   val nextExecution: Column[Instant]           = column("next_execution", timestamptz.asInstant)
   val picked: Column[Boolean]                  = column("picked", bool)
   val pickedBy: Column[Option[String]]         = column("picked_by", text.opt)

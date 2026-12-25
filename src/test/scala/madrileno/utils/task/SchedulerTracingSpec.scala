@@ -7,6 +7,8 @@ import io.opentelemetry.sdk.trace.data.SpanData
 import madrileno.support.{RecordingTracer, TestTransactor}
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
+import skunk.*
+import skunk.implicits.*
 
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
@@ -43,6 +45,26 @@ class SchedulerTracingSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
     }
 
   "Scheduler tracing" should {
+    "keep a payload out of the error and the span of a statement the database rejects" in {
+      val task = Task.oneTime(TaskDescriptor[String]("tracing-rejected"))(_ => IO.unit)
+      for {
+        recorder <- RecordingTracer.create
+        outcome  <- tracedTransactor(recorder.tracerProvider).use { tx =>
+                     val client = Scheduler(tx, config)(using Clock[IO], recorder.context).client
+                     tx.inTransaction {
+                       summon[Session[IO]].execute(sql"SET TRANSACTION READ ONLY".command) *>
+                         client.scheduleTransactionally(task.instance("one", "reset-token"))
+                     }.attempt
+                   }
+        spans <- recorder.spans
+      } yield {
+        val message = outcome.left.map(_.getMessage).left.getOrElse(fail("expected the insert to be rejected"))
+        val events  = spans.flatMap(_.getEvents.asScala).map(_.getAttributes.toString).mkString
+        message should (include("read-only transaction") and include("tracing-rejected") and not include "reset-token")
+        events should (include("read-only transaction") and not include "reset-token")
+      }
+    }
+
     "leave idle polls out of traces while still recording the sweep" in {
       for {
         recorder <- RecordingTracer.create
