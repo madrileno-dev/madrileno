@@ -325,7 +325,7 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
     (for {
       reserved <- reservePermits(sem, concurrency)
       _        <- if (reserved == 0) {
-             IO.sleep(pollingInterval)
+             sem.permit.surround(IO.unit)
            } else {
              summon[TelemetryContext].tracer
                .noopScope(transactor.inSession(repository.pickAndMark(reserved)))
