@@ -21,5 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: VirtusLab/scala-cli-setup@d320e01a605bf27128a5657575382668f83ef34e # v1
+        with:
+          jvm: "" # keep JAVA_HOME as it is; the default replaces it with Java 17
       - name: Validate markdown links
         run: ./scripts/check-links.scala

@@ -26,6 +26,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: VirtusLab/scala-cli-setup@d320e01a605bf27128a5657575382668f83ef34e # v1
+        with:
+          jvm: "" # keep JAVA_HOME as it is; the default replaces it with Java 17
       - name: Check the scripts' formatting
         run: scala-cli fmt --check scripts
       - name: Compile every scripts/*.scala and run it with --help
@@ -42,6 +44,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: VirtusLab/scala-cli-setup@d320e01a605bf27128a5657575382668f83ef34e # v1
+        with:
+          jvm: "" # keep JAVA_HOME as it is; the default replaces it with Java 17
       - name: Unit-test the architecture map and require a clean map of the template
         run: |
           set -e
@@ -54,6 +58,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: VirtusLab/scala-cli-setup@d320e01a605bf27128a5657575382668f83ef34e # v1
+        with:
+          jvm: "" # keep JAVA_HOME as it is; the default replaces it with Java 17
       - name: Unit-test the app launcher
         run: scala-cli test scripts/app.scala
       - name: Unit-test the setup of parallel checkouts
@@ -65,6 +71,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: VirtusLab/scala-cli-setup@d320e01a605bf27128a5657575382668f83ef34e # v1
+        with:
+          jvm: "" # keep JAVA_HOME as it is; the default replaces it with Java 17
       # doctor exits 0 when all checks pass and 1 when at least one fails — both are valid
       # "ran cleanly" signals. CI has no docker-compose stack so exit 1 is expected. Anything
       # else (compile error, NPE, etc.) is a real failure.
@@ -91,6 +99,8 @@ jobs:
           cache: 'sbt'
       - uses: sbt/setup-sbt@v1
       - uses: VirtusLab/scala-cli-setup@d320e01a605bf27128a5657575382668f83ef34e # v1
+        with:
+          jvm: "" # keep JAVA_HOME as it is; the default replaces it with Java 17
       - name: Run init-project in a fresh copy and verify compile
         run: |
           set -e
@@ -129,6 +139,8 @@ jobs:
           cache: 'sbt'
       - uses: sbt/setup-sbt@v1
       - uses: VirtusLab/scala-cli-setup@d320e01a605bf27128a5657575382668f83ef34e # v1
+        with:
+          jvm: "" # keep JAVA_HOME as it is; the default replaces it with Java 17
       - name: Run scaffold-module in a fresh copy and verify compile
         run: |
           set -e
