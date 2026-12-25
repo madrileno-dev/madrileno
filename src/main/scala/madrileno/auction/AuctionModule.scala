@@ -85,7 +85,7 @@ trait AuctionModule
   }
 
   override abstract def oneTimeTasks: List[OneTimeTask[?]] = {
-    super.oneTimeTasks :+ auctionImageService.analyzeImageTask :+ auctionImageService.generateVariantTask
+    super.oneTimeTasks :+ auctionService.closeAuctionTask :+ auctionImageService.analyzeImageTask :+ auctionImageService.generateVariantTask
   }
 
   override abstract def outboxSubscriptions: List[OutboxSubscription] = {
