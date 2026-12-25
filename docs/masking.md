@@ -20,7 +20,7 @@ Logs, spans, error texts and `/admin/jobs` follow this one rule, in every enviro
 | SQL values, in errors and on spans | every bound value; `?` for a column marked `.redacted` |
 | The line for a sent mail | the task id and a fingerprint of each address |
 
-`Masking` in `utils/observability` holds the lists and the functions. It works by name, as `email`, `userEmail` and `email_address` are all `email`, and it also masks anything that looks like an email address inside other text. In a partner's answer that is not JSON it finds names in `<name>…</name>`, `name=…`, `name => …` and `"name": …`. A body in a binary format, or one with control characters under a type that isn't known to be text, shows only its type.
+`Masking` in `utils/observability` holds the lists and the functions. It works by name, as `email`, `userEmail` and `email_address` are all `email`, and it also masks anything that looks like an email address inside other text. In a partner's answer that is not JSON it finds names in `<name>…</name>`, `name=…`, `name => …` and `"name": …`. In a string inside JSON, a header, an error text or a request log line it finds them only in `name=…` and `"name": …`, so that a message such as `invalid token: expired` stays readable. A body in a binary format, or one with control characters under a type that isn't known to be text, shows only its type.
 
 ## Adding a field
 
@@ -49,7 +49,7 @@ printf %s 'ann@example.com' | openssl dgst -sha256 -hmac "$FINGERPRINT_SECRET"
 - Free text that people type. Email addresses inside it are masked; names are not, and neither is an address that the log limit cuts before its `@`.
 - Postgres quotes values in its own error texts: the whole row when a `NOT NULL` or `CHECK` constraint rejects it (`Failing row contains (…)`), and the value a unique index already has (`Key (email)=(…) already exists`). Skunk puts that text into the exception and onto its span before the app sees it.
 - A row that Skunk can't decode: its exception shows the first 15 characters of every column of that row, `.redacted` ones included.
-- A secret that text shows without its name in one of those forms: a bare token in a sentence, `<input name="password" value="…">`, or what follows a comma in an unquoted value.
+- A secret that text shows without its name in one of those forms: a bare token in a sentence, `<input name="password" value="…">`, XML inside a JSON string, or what follows a comma in an unquoted value.
 - A secret in a URL path, or in a URL that is itself a parameter (`?redirect=https%3A%2F%2F…%3Ftoken%3D…`).
 - A validation message that quotes the value it rejects. It is sent to the client and logged with the response, so say what is expected instead.
 - An exception of your own that quotes a partner's answer in its message. Raise sttp's error as it is, or one with the status and your own words.

@@ -15,7 +15,10 @@ final class Masking(showPersonalData: Boolean) {
   def hides(name: String): Boolean =
     !isShown(name) && (SensitiveNames.default(name) || (!showPersonalData && personalNames(name)))
 
-  def text(value: String): String = if (showPersonalData) value else emailAddress.matcher(value).replaceAll(Mask)
+  def text(value: String): String = {
+    val named = namedValues.maskedInMessage(value)
+    if (showPersonalData) named else emailAddress.matcher(named).replaceAll(Mask)
+  }
 
   def json(value: Json, alsoHide: Set[String] = Set.empty): Json = {
     def masked(depth: Int)(value: Json): Json =
@@ -47,7 +50,7 @@ final class Masking(showPersonalData: Boolean) {
         case Right(parsed) => json(parsed).noSpaces
         case Left(_)       =>
           val lines  = value.linesIterator.map(line => jsonLine(line).toRight(line)).toList
-          val isJson = mediaType.endsWith("json") || brokenJson.matcher(value).lookingAt()
+          val isJson = brokenJson.matcher(value).lookingAt()
           if (isJson && lines.exists(_.left.exists(!_.isBlank))) s"<invalid JSON, ${value.length} chars>"
           else text(namedValues.masked(if (lines.exists(_.isRight)) lines.map(_.merge).mkString("\n") else value))
       }

@@ -161,7 +161,7 @@ class PostgresEventBusResilienceSpec extends AsyncWordSpec with AsyncIOSpec with
           .asserting { case (got, logged) =>
             got shouldBe Sample(3, "after-garbage")
             logged.map(_.getFormattedMessage).filter(_.contains(name)) shouldBe List(
-              s"Failed to decode a notification on $name: invalid JSON, payload <invalid JSON, 16 chars>",
+              s"Failed to decode a notification on $name: invalid JSON, payload this is not json",
               s"""Failed to decode a notification on $name: at .name: Got value '["Ann"]' with wrong type, expecting string, payload {"id":7,"name":["Ann"],"email":"REDACTED"}"""
             )
           }

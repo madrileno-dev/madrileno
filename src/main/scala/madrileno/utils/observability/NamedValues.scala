@@ -6,7 +6,9 @@ import scala.annotation.tailrec
 private[observability] final class NamedValues(hides: String => Boolean) {
   import NamedValues.*
 
-  def masked(text: String): String = maskPairs(maskElements(text))
+  def masked(text: String): String = maskPairs(maskElements(text), nameAndSeparator, clause)
+
+  def maskedInMessage(text: String): String = maskPairs(text, unmistakableName, word)
 
   private def hidesValueOf(name: String): Boolean = !errorOrSourceFile.matcher(name).find() && hides(name)
 
@@ -18,11 +20,15 @@ private[observability] final class NamedValues(hides: String => Boolean) {
       }
     }
 
-  private def maskPairs(text: String): String =
-    maskAfter(nameAndSeparator, text) { pair =>
+  private def maskPairs(
+    text: String,
+    name: Pattern,
+    unquoted: Pattern
+  ): String =
+    maskAfter(name, text) { pair =>
       Option.when(hidesValueOf(pair.group("name"))) {
         val quote = Option(pair.group("quote"))
-        val value = valueAfter(quote.getOrElse("")).matcher(text).region(pair.end, text.length)
+        val value = quote.fold(unquoted)(quotedValue).matcher(text).region(pair.end, text.length)
         val end   = if (value.lookingAt()) value.end else pair.end
         if (quote.isEmpty && end < text.length && "{[(".contains(text.charAt(end))) endOfGroup(text, end) else end
       }
@@ -67,19 +73,31 @@ private[observability] final class NamedValues(hides: String => Boolean) {
 private[observability] object NamedValues {
   private val openingTag: Pattern = """<(?<name>[A-Za-z_][\w.:-]*+)(?:\s[^<>]*+)?>""".r.pattern
 
+  private val name  = """(?:(?<![\w.-])|(?<=(?<![\w.-])--))(?<name>[A-Za-z_][\w.-]*+)"""
+  private val quote = """\\{0,7}["']"""
+  private val value = s"""(?:string\\(\\d{1,9}\\) )?(?<quote>$quote)?"""
+
   private val nameAndSeparator: Pattern =
-    """(?:(?<![\w.-])|(?<=(?<![\w.-])--))(?<name>[A-Za-z_][\w.-]*+)\\?["']?\]?\s{0,8}(?:=>|[:=])\s{0,8}(?<quote>\\?["'])?""".r.pattern
+    s"""$name(?:$quote)?\\]?\\s{0,40}(?:=>|[:=])\\s{0,40}$value""".r.pattern
+
+  private val unmistakableName: Pattern =
+    s"""$name(?:$quote\\]?\\s{0,8}(?:=>|[:=])\\s{0,8}|=)$value""".r.pattern
 
   private val errorOrSourceFile: Pattern = """(?:Error|Exception|\.(?:java|scala|kt|js|ts|py|rb|go|php|cs))$""".r.pattern
 
   private val quotedOrBracket: Pattern =
     """(?s)"(?:[^"\\]++|\\.)*+"|'(?:[^'\\]++|\\.)*+'|\\"(?:[^"\\]++|\\(?!").)*+\\"|\\'(?:[^'\\]++|\\(?!').)*+\\'|[{}\[\]()]""".r.pattern
 
-  private val valueAfter: Map[String, Pattern] = Map(
-    "\""   -> """(?s)(?:[^"\\]++|\\.)*+""".r.pattern,
-    "'"    -> """(?s)(?:[^'\\]++|\\.)*+""".r.pattern,
-    "\\\"" -> """[^"\\]*+""".r.pattern,
-    "\\'"  -> """[^'\\]*+""".r.pattern,
-    ""     -> """[^,;&<>"'\r\n(){}\[\]]*+""".r.pattern
-  )
+  private val clause: Pattern = """[^,;&<>"'\r\n(){}\[\]]*+""".r.pattern
+  private val word: Pattern   = """[^\s\\,;&<>"'(){}\[\]]*+""".r.pattern
+
+  private val quotedValue: Map[String, Pattern] = {
+    for {
+      mark    <- List("\"", "'")
+      escapes <- 0 to 7
+    } yield {
+      val escapedMark = if (escapes == 0) "\\\\." else s"\\\\++(?!$mark)|\\\\{${escapes + 1},}+$mark"
+      ("\\" * escapes + mark) -> s"(?s)(?:[^$mark\\\\]++|$escapedMark)*+".r.pattern
+    }
+  }.toMap
 }

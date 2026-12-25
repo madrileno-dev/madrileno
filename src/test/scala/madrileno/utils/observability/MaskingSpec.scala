@@ -62,6 +62,22 @@ class MaskingSpec extends AnyWordSpec with Matchers {
       masking.text("nothing to hide, id 42") shouldBe "nothing to hide, id 42"
     }
 
+    "mask what a link, an assignment or JSON inside it names" in {
+      masking.text("see https://app.example/reset?token=abc123&page=2#access_token=xyz") shouldBe
+        "see https://app.example/reset?token=REDACTED&page=2#access_token=REDACTED"
+      masking.text("login failed for password=hunter2 at 10:00") shouldBe "login failed for password=REDACTED at 10:00"
+      masking.text("""body="{\"Message\":\"{\\\"token\\\":\\\"s3cret\\\",\\\"id\\\":7}\"}"""") shouldBe
+        """body="{\"Message\":\"{\\\"token\\\":\\\"REDACTED\\\",\\\"id\\\":7}\"}""""
+      masking.text("""{\\\"token\\\":\\\"s3\\\\\\\"cret\\\",\\\"id\\\":7}""") shouldBe """{\\\"token\\\":\\\"REDACTED\\\",\\\"id\\\":7}"""
+      masking.text("""{\"private_key\":\"-----BEGIN\\nMIIEv\\n\",\"id\":7}""") shouldBe """{\"private_key\":\"REDACTED\",\"id\":7}"""
+      dev.text("token=abc123 email=ann@example.com") shouldBe "token=REDACTED email=ann@example.com"
+    }
+
+    "keep a message that only talks about something secret" in {
+      List("invalid token: expired", "KeyError: 'order_id'", "the session is over, sign in again", "POST /orders?page=2 -> 200 OK")
+        .foreach(message => masking.text(message) shouldBe message)
+    }
+
     "mask an address that was cut off or percent-encoded" in {
       masking.text("cut at ann@") shouldBe "cut at REDACTED"
       masking.text("q=ann%40example.com&page=2") shouldBe "q=REDACTED&page=2"
@@ -70,6 +86,9 @@ class MaskingSpec extends AnyWordSpec with Matchers {
     "stay fast on a long run without an address" in {
       val started = Deadline.now
       masking.text("a" * 1000000) should have length 1000000
+      List("token=(\\'", "\\'\\\"", "a=", "token=", "\"token\":", "\\\"token\\\":\\\"\\\\n", "--", "a ").foreach(part =>
+        masking.text("token=(" + part * 40000)
+      )
       (Deadline.now - started) should be < 5.seconds
     }
 
@@ -82,6 +101,11 @@ class MaskingSpec extends AnyWordSpec with Matchers {
     "mask fields by name at any depth and addresses in free text" in {
       masking.json(json("""{"user":{"fullName":"Ann Lee","id":"u1"},"note":"write to ann@example.com","amount":12.5,"tokens":[1,2]}""")) shouldBe
         json("""{"user":{"fullName":"REDACTED","id":"u1"},"note":"write to REDACTED","amount":12.5,"tokens":"REDACTED"}""")
+    }
+
+    "mask what a string value names" in {
+      masking.json(json("""{"next":"https://a.example/feed?access_token=EAAB&after=x","message":"{\"password\":\"hunter2\",\"id\":7}"}""")) shouldBe
+        json("""{"next":"https://a.example/feed?access_token=REDACTED&after=x","message":"{\"password\":\"REDACTED\",\"id\":7}"}""")
     }
 
     "mask addresses used as keys without losing entries" in {
@@ -108,6 +132,11 @@ class MaskingSpec extends AnyWordSpec with Matchers {
 
     "say how long broken JSON is instead of showing it" in {
       masking.body(Some("application/json"), """{"token":"s3cret""") shouldBe "<invalid JSON, 16 chars>"
+    }
+
+    "show an answer that was only declared as JSON" in {
+      masking.body(Some("application/json"), "upstream connect error, token=abc") shouldBe "upstream connect error, token=REDACTED"
+      masking.body(Some("application/problem+json"), "<h1>502 Bad Gateway</h1>") shouldBe "<h1>502 Bad Gateway</h1>"
     }
 
     "mask form fields" in {
@@ -146,6 +175,10 @@ class MaskingSpec extends AnyWordSpec with Matchers {
 
     "mask options and the dumps of other languages" in {
       masking.body(Some("text/plain"), "mysqldump --port=3306 --password=hunter2") shouldBe "mysqldump --port=3306 --password=REDACTED"
+      masking.body(Some("text/plain"), "array(2) {\n  [\"password\"]=>\n  string(7) \"hunter2\"\n  [\"id\"]=>\n  int(7)") shouldBe
+        "array(2) {\n  [\"password\"]=>\n  string(7) \"REDACTED\"\n  [\"id\"]=>\n  int(7)"
+      masking.body(Some("text/plain"), "password            = hunter2\ntoken:            \"s3cret\"\nid = 7") shouldBe
+        "password            = REDACTED\ntoken:            \"REDACTED\"\nid = 7"
       masking.body(Some("text/plain"), """dump {"password"=>"hunter2", "id"=>7}""") shouldBe """dump {"password"=>"REDACTED", "id"=>7}"""
       masking.body(Some("text/plain"), "Array\n(\n    [password] => hunter2\n    [id] => 7\n)") shouldBe
         "Array\n(\n    [password] => REDACTED\n    [id] => 7\n)"

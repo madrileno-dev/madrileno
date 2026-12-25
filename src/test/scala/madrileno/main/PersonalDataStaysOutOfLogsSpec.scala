@@ -9,9 +9,9 @@ import madrileno.support.{LogCapture, TestApplicationLoader, TestData}
 import madrileno.user.domain.FullName
 import madrileno.user.routers.dto.UserDto
 import madrileno.utils.json.JsonProtocol.*
-import org.http4s.headers.Authorization
+import org.http4s.headers.{Authorization, `Content-Type`}
 import org.http4s.server.websocket.WebSocketBuilder2
-import org.http4s.{AuthScheme, Credentials, HttpRoutes, Method, Request, Response, Uri}
+import org.http4s.{AuthScheme, Credentials, EntityEncoder, HttpRoutes, MediaType, Method, Request, Response, Uri}
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
 import pl.iterators.stir.server.ToHttpRoutes
@@ -65,6 +65,23 @@ class PersonalDataStaysOutOfLogsSpec extends AsyncWordSpec with AsyncIOSpec with
           lines.exists(_.contains("\"emailAddress\":\"REDACTED\"")) shouldBe true
           lines.exists(_.contains("page=2")) shouldBe true
           lines.exists(line => line.contains("Created new user") && line.contains(me.id.toString)) shouldBe true
+        }
+    }
+
+    "hide a secret in the text of a body, in a link or in JSON kept as a string" in {
+      val body = """{"jwt":"test-token","link":"https://app.example/reset?token=s3cret-1&page=2","raw":"{\"password\":\"s3cret-2\"}"}"""
+      LogCapture
+        .during(
+          call(
+            Request[IO](Method.POST, Uri.unsafeFromString("/v1/auth/firebase"))
+              .withEntity(body)(using EntityEncoder.stringEncoder)
+              .withContentType(`Content-Type`(MediaType.application.json))
+          )
+        )
+        .asserting { case (_, logged) =>
+          val lines = messages(logged)
+          lines.filter(_.contains("s3cret")) shouldBe empty
+          lines.exists(_.contains("https://app.example/reset?token=REDACTED&page=2")) shouldBe true
         }
     }
 
