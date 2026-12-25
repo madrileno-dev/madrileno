@@ -4,7 +4,7 @@ import cats.effect.std.UUIDGen
 import cats.effect.{Clock, IO}
 import io.circe.{Codec, Decoder, Encoder}
 import madrileno.utils.db.transactor.{DB, DBInTransaction}
-import madrileno.utils.observability.{LoggingSupport, TelemetryContext}
+import madrileno.utils.observability.{Fingerprinter, LoggingSupport, TelemetryContext}
 import madrileno.utils.task.*
 
 import java.time.Instant
@@ -14,7 +14,8 @@ import scala.concurrent.duration.FiniteDuration
 class Mailer(
   sender: MailSender,
   schedulerClient: SchedulerClient,
-  context: MailContext
+  context: MailContext,
+  fingerprinter: Fingerprinter
 )(using
   Clock[IO],
   TelemetryContext,
@@ -25,7 +26,7 @@ class Mailer(
 
   val sendMailTask: OneTimeTask[SerializedMail] =
     Task.oneTime(TaskDescriptor[SerializedMail]("send-mail", maskedFields)) { task =>
-      logger.info(s"Sending email to ${task.payload.to.mkString(", ")}: ${task.payload.subject}") *>
+      logger.info(s"Sending ${task.taskInstance} to ${recipients(task.payload)}") *>
         sender.send(task.payload)
     }
 
@@ -70,6 +71,9 @@ class Mailer(
         )
       }
     }
+
+  private def recipients(mail: SerializedMail): String =
+    (mail.to ++ mail.cc ++ mail.bcc).map(address => fingerprinter(address.trim.toLowerCase)).mkString(", ")
 
   private def resolveTime(
     now: Instant,

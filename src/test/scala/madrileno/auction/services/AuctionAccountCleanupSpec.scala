@@ -41,7 +41,7 @@ class AuctionAccountCleanupSpec extends AsyncWordSpec with AsyncIOSpec with Matc
 
   private lazy val scheduler  = Scheduler(transactor, SchedulerConfig())
   private lazy val smtpSender = SmtpSender(MailerConfig(host = "localhost", port = 25, fromAddress = "test@example.com", tls = false))
-  private lazy val mailer     = new Mailer(smtpSender, scheduler.client, MailContext(baseUrl = URI("https://example.com")))
+  private lazy val mailer     = new Mailer(smtpSender, scheduler.client, MailContext(baseUrl = URI("https://example.com")), TestGivens.fingerprinter)
 
   private lazy val auctionEventBus = EventBusRuntime.local.topic[AuctionEvent]("auction_events_cleanup_test", maxQueued = 64)
 

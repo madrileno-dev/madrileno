@@ -95,6 +95,7 @@ class ApplicationLoader(
   override lazy val outboxConfig: OutboxConfig = config.at("outbox").loadOrThrow[OutboxConfig]
   lazy val readinessConfig: ReadinessConfig    = ReadinessConfig()
   lazy val telemetryContext: TelemetryContext  = summon[TelemetryContext]
+  lazy val fingerprinter: Fingerprinter        = new Fingerprinter(config.at("logging").loadOrThrow[Fingerprinter.Config])
   lazy val supervisor: Supervisor[IO]          = summon[Supervisor[IO]]
   lazy val secureRandom: SecureRandom[IO]      = summon[SecureRandom[IO]]
   lazy val mailContext: MailContext            = MailContext(httpConfig.baseUrl)
@@ -102,7 +103,7 @@ class ApplicationLoader(
 
   protected lazy val mailerConfig: MailerConfig = config.at("mailer").loadOrThrow[MailerConfig]
   private lazy val mailSender: MailSender       = MailSender.fromConfig(mailerConfig)
-  lazy val mailer: Mailer                       = new Mailer(mailSender, schedulerClient, mailContext)
+  lazy val mailer: Mailer                       = new Mailer(mailSender, schedulerClient, mailContext, fingerprinter)
 
   private lazy val baklavaHttpRoutes: HttpRoutes[IO] = BaklavaRoutes.routes()
   private val baklavaPathSegments: Set[String]       = Set("openapi", "swagger", "swagger-ui", "docs")
