@@ -12,9 +12,7 @@ External-API calls go through sttp's `WebSocketStreamBackend[IO, Fs2Streams[IO]]
 lazy val httpClient: WebSocketStreamBackend[IO, Fs2Streams[IO]] =
   OpenTelemetryTracingBackend(
     OpenTelemetryMetricsBackend(
-      LoggingBackend(httpBackend, httpClientLogger, LogConfig.Default.copy(
-        logRequestBody = true, logResponseBody = true
-      )),
+      LoggingBackend(httpBackend, new OutboundLog(logActionLevel), includeTimings = true, logResponseBody = true),
       telemetryContext.underlying
     )
   )
@@ -25,7 +23,7 @@ What each layer does:
 | Layer                          | Effect                                                                    |
 | ------------------------------ | ------------------------------------------------------------------------- |
 | `HttpClientFs2Backend` (base)  | Java 11 `HttpClient` wrapped in fs2 streams. The actual transport.        |
-| `LoggingBackend`               | Per-request log line through the project's logger, at the level controlled by `logging.loglevel-request-response`. Bodies are always logged — drop the level in production if you don't want full request/response payloads in logs. |
+| `LoggingBackend`               | One log line per request and one per answer, at the level in `logging.loglevel-request-response`, with secrets and personal data masked ([masking.md](masking.md)). |
 | `OpenTelemetryMetricsBackend`  | Records request count, duration, status-code histograms.                  |
 | `OpenTelemetryTracingBackend`  | Each outbound call is a child span of the inbound request's trace.        |
 

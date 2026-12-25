@@ -31,15 +31,15 @@ import org.http4s.server.websocket.WebSocketBuilder2
 import org.http4s.{EntityEncoder, Headers, HttpRoutes, MediaType, Response, Status}
 import org.typelevel.otel4s.Attribute
 import pl.iterators.baklava.http4s.routes.BaklavaRoutes
-import pl.iterators.stir.server.{Directive, Directive0, Route}
 import pl.iterators.stir.server.directives.{CredentialsHelper, RouteDirectives}
+import pl.iterators.stir.server.{Directive, Directive0, Route}
 import pureconfig.*
 import pureconfig.error.ConfigReaderException
 import pureconfig.module.ip4s.*
 import sttp.capabilities.fs2.Fs2Streams
+import sttp.client4.WebSocketStreamBackend
 import sttp.client4.logging.LoggingBackend
 import sttp.client4.opentelemetry.OpenTelemetryMetricsBackend
-import sttp.client4.WebSocketStreamBackend
 
 import java.io.File
 import java.net.URI

@@ -16,7 +16,6 @@ import madrileno.utils.observability.{LogFields, LoggingSupport, Masking, Teleme
 import madrileno.utils.resilience.CircuitBreakerRuntime
 import madrileno.utils.storage.{ObjectStoreRuntime, StorageConfig}
 import madrileno.utils.task.{Scheduler, SchedulerConfig}
-import org.http4s.{Query, RequestPrelude, Uri}
 import org.http4s.ember.server.EmberServerBuilder
 import org.http4s.otel4s.middleware.metrics.OtelMetrics
 import org.http4s.otel4s.middleware.server.RouteClassifier
@@ -24,6 +23,7 @@ import org.http4s.otel4s.middleware.trace.SpanDataProvider
 import org.http4s.otel4s.middleware.trace.redact.{HeaderRedactor, PathRedactor, QueryRedactor}
 import org.http4s.otel4s.middleware.trace.server.{ServerMiddleware, ServerSpanDataProvider}
 import org.http4s.server.middleware.{EntityLimiter, Metrics}
+import org.http4s.{Query, RequestPrelude, Uri}
 import org.typelevel.ci.CIStringSyntax
 import org.typelevel.otel4s.metrics.{Meter, MeterProvider}
 import org.typelevel.otel4s.oteljava.OtelJava

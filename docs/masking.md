@@ -1,0 +1,57 @@
+# What telemetry shows
+
+> Show everything except secrets and personal data. Always say who, by user id.
+
+Logs, spans, error texts and `/admin/jobs` follow this one rule, in every environment. When something goes wrong in production, the data that explains it is already there: ids, amounts, bodies, SQL values, task payloads.
+
+- **Secrets** (passwords, tokens, keys) are never shown, whatever the settings.
+- **Personal data** (full names, emails, phones, postal addresses, birth dates, avatars, national ids) is replaced by `REDACTED`.
+- **Everything else is shown**, IP addresses, user agents and fields nobody has listed included. When in doubt, show.
+
+| Where | What it shows |
+|---|---|
+| Log lines | `user_id` on every line written while handling a signed-in request |
+| Inbound requests and responses | method, URL, headers and body, masked; at the level in `logging.loglevel-request-response` |
+| Inbound spans | path, query and headers, masked; `app.user.id` |
+| Partner calls, logs and spans | the same as inbound requests, whatever the partner answers; a call that gets no answer is a warning with its cause |
+| Task payloads, on `scheduler.execute` spans and `/admin/jobs` | the payload as JSON, without the task's `maskedFields` |
+| Task, outbox and event bus payloads that can't be read | the path and the reason, as in `at .amount: Int`; for a masked field, the path only |
+| SQL values, in errors and on spans | every bound value; `?` for a column marked `.redacted` |
+| The line for a sent mail | the task id and a fingerprint of each address |
+
+`Masking` in `utils/observability` holds the lists and the functions. It works by name, as `email`, `userEmail` and `email_address` are all `email`, and it also masks anything that looks like an email address inside other text.
+
+## Adding a field
+
+- **A field with personal data under a new name:** add the name to `Masking.personal`. It is then masked in bodies, headers, URLs, task payloads and partner calls.
+- **A field that is masked by mistake:** add its name to `Masking.shown`. `flagKey` is there because the secret names include `key`.
+- **A task payload with a field that is private only there:** `TaskDescriptor[A]("send-mail", maskedFields = Set("subject", "body"))`.
+- **A column:** `.redacted` on its codec, before `.opt`: `column("email", text.as[EmailAddress].redacted.opt)`. `MaskedColumnsSpec` fails when a column whose name is on the lists lacks it. A column with a name that says nothing, such as `metadata`, needs the mark as well, and no check can tell.
+- **A hand-written log line:** log ids. When the line has to tell two private values apart, log a `Fingerprint`.
+
+## Seeing personal data in development
+
+`logging.show-personal-data` (`LOG_SHOW_PERSONAL_DATA`) shows personal data in logs, spans and `/admin/jobs`; `.env.sample` turns it on. Secrets stay masked, and so do `.redacted` columns, since Skunk can't tell a personal column from a secret one. Outside `dev` the app starts with a warning when the setting is on.
+
+## Finding a person's mails
+
+The user id is on the log lines and spans, so start from it when you have it. Mail lines carry fingerprints: `fp:` and the first 8 hex digits of an HMAC-SHA256 of the address, trimmed and in lower case. To find the mails sent to an address from a support ticket, compute it with the deployment's `FINGERPRINT_SECRET` and search for the result:
+
+```bash
+printf %s 'ann@example.com' | openssl dgst -sha256 -hmac "$FINGERPRINT_SECRET"
+```
+
+## What still gets through
+
+- A personal field under a name that isn't on the list. A bare `name` isn't: products, flags, tasks and segments use it.
+- Free text that people type. Email addresses inside it are masked; names are not, and neither is an address that the log limit cuts before its `@`.
+- Postgres quotes values in its own error texts: the whole row when a `NOT NULL` or `CHECK` constraint rejects it (`Failing row contains (…)`), and the value a unique index already has (`Key (email)=(…) already exists`). Skunk puts that text into the exception and onto its span before the app sees it.
+- An exception a gateway raises for an answer it didn't expect can carry that answer in its message. Raise one with the status and your own words when the partner sends personal data.
+- `/admin/jobs` shows a row whose task no longer exists in the code without that task's `maskedFields`; the lists still apply.
+- `MAILER_SENDER=log` prints whole mails. It is meant for `dev`.
+
+## Where to look next
+
+- [observability.md](observability.md) — the signals themselves: traces, metrics, logs, and where they go.
+- [auth.md](auth.md#credentials-in-logs) — which lines carry a fingerprint of a token.
+- [deployment.md](deployment.md) — log levels in production.

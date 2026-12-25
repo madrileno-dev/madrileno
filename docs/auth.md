@@ -224,7 +224,7 @@ Industry-standard companions that are deliberately **not** pre-built, in the spi
 
 ## Credentials in logs
 
-The service and the bearer authenticator never write a credential to a log line. Where a line needs to say *which* token it is about, it carries a `Fingerprint` instead: `fp:` plus the first 32 bits of an HMAC-SHA256 of the value under `logging.fingerprint-secret` (`FINGERPRINT_SECRET`). The same token yields the same fingerprint everywhere in a deployment, so an unknown-token warning, a replay warning and the issue line can be joined on it, while the fingerprint itself is useless without the key: being keyed, it is safe even for low-entropy inputs such as a dev-login email or a malformed value a client sent by mistake. Refresh-token row ids and family ids appear raw; they are handles, not credentials.
+The service and the bearer authenticator never write a credential to a log line. Where a line needs to say *which* token it is about, it carries a `Fingerprint` instead: `fp:` plus the first 32 bits of an HMAC-SHA256 of the value under `logging.fingerprint-secret` (`FINGERPRINT_SECRET`). The same token yields the same fingerprint everywhere in a deployment, so an unknown-token warning, a replay warning and the issue line can be joined on it, while the fingerprint itself is useless without the key: being keyed, it is safe even for low-entropy inputs such as a dev-login email or a malformed value a client sent by mistake. Refresh-token row ids and family ids appear raw; they are handles, not credentials. What logs show besides credentials is in [masking.md](masking.md).
 
 ## What you can't do
 

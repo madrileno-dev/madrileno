@@ -19,7 +19,7 @@ class MaskingSpec extends AnyWordSpec with Matchers {
 
   "hides" should {
     "hide secrets and personal data by name, in any casing" in {
-      List("password", "refresh_token", "x-algolia-api-key", "emailAddress", "full_name", "avatarUrl", "phoneNumbers", "Home-Address")
+      List("password", "refresh_token", "x-algolia-api-key", "emailAddress", "userEmail", "full_name", "avatarUrl", "phoneNumbers", "Home-Address")
         .filterNot(masking.hides) shouldBe empty
     }
 

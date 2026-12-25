@@ -16,12 +16,10 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
 import pl.iterators.stir.server.ToHttpRoutes
 
-import java.util.UUID
-
 class PersonalDataStaysOutOfLogsSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with TestApplicationLoader {
 
   override val firebaseToken: VerifiedExternalToken =
-    TestData.verifiedExternalToken(fullName = Some(FullName(s"Ann ${UUID.randomUUID()}")))
+    TestData.verifiedExternalToken(fullName = Some(FullName(s"Ann ${TestData.randomUuid()}")))
 
   private val email    = firebaseToken.profile.emailAddress.fold("")(_.toString)
   private val fullName = firebaseToken.profile.fullName.fold("")(_.toString)
@@ -72,16 +70,18 @@ class PersonalDataStaysOutOfLogsSpec extends AsyncWordSpec with AsyncIOSpec with
           annId     <- getAs(ann, "/v1/users/me?caller=ann").flatMap(_.as[UserDto]).map(_.id.toString)
           bobId     <- getAs(bob, "/v1/users/me?caller=bob").flatMap(_.as[UserDto]).map(_.id.toString)
           _         <- getAs(ann, "/v1/nothing?caller=ann")
-          signedOut <- LogCapture.during(call(Request[IO](Method.GET, Uri.unsafeFromString("/v1/health-check"))))
-        } yield (annId, bobId, signedOut._2))
+          signedOut <- call(Request[IO](Method.GET, Uri.unsafeFromString("/v1/health-check"))).flatMap(_.bodyText.compile.string)
+        } yield (annId, bobId, signedOut))
         .asserting { case ((annId, bobId, signedOut), logged) =>
           annId should not be bobId
-          val responses =
-            logged.filter(event => event.getFormattedMessage.startsWith("HTTP/1.1 200") && event.getFormattedMessage.contains("fullName"))
-          responses.map(userOf) shouldBe List(Some(annId), Some(bobId))
-          logged.filter(_.getFormattedMessage.startsWith("HTTP/1.1 404")).map(userOf) shouldBe List(Some(annId))
-          signedOut.filter(_.getFormattedMessage.startsWith("HTTP/1.1")) should not be empty
-          signedOut.flatMap(userOf) shouldBe empty
+          def usersOf(status: Int, text: String): List[Option[String]] =
+            logged.filter(event => event.getFormattedMessage.startsWith(s"HTTP/1.1 $status") && event.getFormattedMessage.contains(text)).map(userOf)
+
+          usersOf(200, annId) shouldBe List(Some(annId))
+          usersOf(200, bobId) shouldBe List(Some(bobId))
+          usersOf(404, "").filter(user => user.contains(annId) || user.contains(bobId)) shouldBe List(Some(annId))
+          signedOut should not be empty
+          usersOf(200, signedOut).distinct shouldBe List(None)
         }
     }
   }

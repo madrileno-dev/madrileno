@@ -109,7 +109,7 @@ class PostgresEventBusResilienceSpec extends AsyncWordSpec with AsyncIOSpec with
             }))
             .timeout(testTimeout)
             .asserting { case (_, logged) =>
-              logged.filter(_.getFormattedMessage.contains(name)).map(_.getMDCPropertyMap.get("user_id")) shouldBe List(null)
+              logged.filter(_.getFormattedMessage.contains(name)).map(line => Option(line.getMDCPropertyMap.get("user_id"))) shouldBe List(None)
             }
         }
       }

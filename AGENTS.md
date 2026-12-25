@@ -89,4 +89,7 @@ Use these skills instead of rebuilding the steps from existing modules:
   `exemptions`, with the reason)
 * in main sources read the time from `Clock[IO]`, never `Instant.now()`
   (`WallClockSpec` fails otherwise)
+* log ids, never names or emails. A field with personal data under a new name
+  goes into `Masking.personal`, and its column gets `.redacted`
+  (`MaskedColumnsSpec` fails otherwise; doc `masking`)
 * comments only for what the code cannot say; most files have none
