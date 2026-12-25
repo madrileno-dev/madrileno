@@ -180,26 +180,30 @@ class ApplicationLoader(
 
   private lazy val logActionLevel: Int = config.at("logging.loglevel-request-response").loadOrThrow[Int]
 
-  private def logActionFor(ctx: Map[String, String]): String => IO[Unit] = logActionLevel match {
-    case 4 => logger.debug(ctx)(_)
-    case 3 => logger.info(ctx)(_)
-    case 2 => logger.warn(ctx)(_)
-    case 1 => logger.error(ctx)(_)
-    case _ => _ => IO.unit
+  private def logActionFor(ctx: Map[String, String])(line: String): IO[Unit] = {
+    def masked = telemetryContext.masking.text(line)
+    logActionLevel match {
+      case 4 => logger.debug(ctx)(masked)
+      case 3 => logger.info(ctx)(masked)
+      case 2 => logger.warn(ctx)(masked)
+      case 1 => logger.error(ctx)(masked)
+      case _ => IO.unit
+    }
   }
 
   def routes(ws: WebSocketBuilder2[IO]): Route = {
     onSuccess(traceFields) { initialCtx =>
-      val logAction = logActionFor(initialCtx)
-      logRequest(logAction = Some(logAction)) {
-        handleExceptions(exceptionHandler(logResult(logAction = Some(logAction)))) {
-          handleRejections(rejectionHandler(logResult(logAction = Some(logAction)))) {
+      val logAction   = logActionFor(initialCtx)
+      val logResponse = logResult(logAction = Some(logAction), redaction = telemetryContext.masking.requestLog)
+      logRequest(logAction = Some(logAction), redaction = telemetryContext.masking.requestLog) {
+        handleExceptions(exceptionHandler(logResponse)) {
+          handleRejections(rejectionHandler(logResponse)) {
             apiVersionPrefix {
               authenticateOrRejectWithChallenge(userAuthenticator) { auth =>
-                handleExceptions(exceptionHandler(logResult(logAction = Some(logAction)))) {
-                  handleRejections(rejectionHandler(logResult(logAction = Some(logAction)))) {
+                handleExceptions(exceptionHandler(logResponse)) {
+                  handleRejections(rejectionHandler(logResponse)) {
                     onSuccess(telemetryContext.tracer.currentSpanOrNoop.flatMap(_.addAttribute(Attribute("app.user.id", auth.userId.toString)))) {
-                      logResult(logAction = Some(logAction)) {
+                      logResponse {
                         onSuccess(telemetryContext.tracer.propagate(Headers.empty)) { newHeaders =>
                           mapResponseHeaders(_ ++ newHeaders) {
                             route(auth) ~ route ~ wsRoutes(auth, ws) ~ wsRoutes(ws)
@@ -210,7 +214,7 @@ class ApplicationLoader(
                   }
                 }
               } ~
-                logResult(logAction = Some(logAction)) {
+                logResponse {
                   onSuccess(telemetryContext.tracer.propagate(Headers.empty)) { newHeaders =>
                     mapResponseHeaders(_ ++ newHeaders) {
                       route ~ wsRoutes(ws)

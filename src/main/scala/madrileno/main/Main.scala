@@ -16,13 +16,15 @@ import madrileno.utils.observability.{LoggingSupport, Masking, TelemetryContext}
 import madrileno.utils.resilience.CircuitBreakerRuntime
 import madrileno.utils.storage.{ObjectStoreRuntime, StorageConfig}
 import madrileno.utils.task.{Scheduler, SchedulerConfig}
-import org.http4s.RequestPrelude
+import org.http4s.{Query, RequestPrelude, Uri}
 import org.http4s.ember.server.EmberServerBuilder
 import org.http4s.otel4s.middleware.metrics.OtelMetrics
 import org.http4s.otel4s.middleware.server.RouteClassifier
+import org.http4s.otel4s.middleware.trace.SpanDataProvider
 import org.http4s.otel4s.middleware.trace.redact.{HeaderRedactor, PathRedactor, QueryRedactor}
 import org.http4s.otel4s.middleware.trace.server.{ServerMiddleware, ServerSpanDataProvider}
 import org.http4s.server.middleware.{EntityLimiter, Metrics}
+import org.typelevel.ci.CIStringSyntax
 import org.typelevel.otel4s.metrics.{Meter, MeterProvider}
 import org.typelevel.otel4s.oteljava.OtelJava
 import org.typelevel.otel4s.trace.{Tracer, TracerProvider}
@@ -48,6 +50,33 @@ object Main extends IOApp.Simple with LoggingSupport {
       s"Logs and traces show names, emails and other personal data with app.environment=$environment; unset LOG_SHOW_PERSONAL_DATA to mask them"
     )
 
+  private[main] def spanData(masking: Masking): SpanDataProvider = {
+    val redactor = new QueryRedactor with PathRedactor {
+      override def redactQuery(query: Query): Query     = masking.uri(Uri(query = query)).query
+      override def redactPath(path: Uri.Path): Uri.Path = masking.uri(Uri(path = path)).path
+    }
+    val routeClassifier = new RouteClassifier {
+      override def classify(request: RequestPrelude): Option[String] = {
+        val classified = redactor.redactPath(request.uri.path).segments.foldLeft("") { (acc, seg) =>
+          if (seg.encoded.matches("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")) acc + "/{uuid}"
+          else if (seg.encoded.forall(_.isDigit)) acc + "/{id}"
+          else acc + s"/${seg.encoded}"
+        }
+        Some(classified)
+      }
+    }
+    val headers =
+      HeaderRedactor.default.copy(headersAllowedUnredacted =
+        HeaderRedactor.default.headersAllowedUnredacted -- Set(ci"From", ci"Referer", ci"Location")
+      )
+    ServerSpanDataProvider
+      .openTelemetry(redactor)
+      .withRouteClassifier(routeClassifier)
+      .optIntoClientPort
+      .optIntoHttpRequestHeaders(headers)
+      .optIntoHttpResponseHeaders(headers)
+  }
+
   override def run: IO[Unit] =
     (for {
       config        <- Resource.eval(IO.delay(ConfigSource.default))
@@ -68,33 +97,11 @@ object Main extends IOApp.Simple with LoggingSupport {
                          s"Shutdown gave up waiting $releaseTimeout for the scheduler, database pool and background work to stop; exiting anyway"
                        )
                      )
-      metricsOps <- OtelMetrics.serverMetricsOps[IO]().toResource
-      redactor        = new QueryRedactor.NeverRedact with PathRedactor.NeverRedact
-      routeClassifier = new RouteClassifier {
-                          override def classify(request: RequestPrelude): Option[String] = {
-                            val classified = request.uri.path.segments.foldLeft("") { (acc, seg) =>
-                              if (seg.encoded.matches("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
-                                acc + "/{uuid}"
-                              else if (seg.encoded.forall(_.isDigit)) acc + "/{id}"
-                              else acc + s"/${seg.encoded}"
-                            }
-                            Some(classified)
-                          }
-                        }
-      serverMiddleware <- ServerMiddleware
-                            .builder[IO](
-                              ServerSpanDataProvider
-                                .openTelemetry(redactor)
-                                .withRouteClassifier(routeClassifier)
-                                .optIntoClientPort
-                                .optIntoHttpRequestHeaders(HeaderRedactor.default)
-                                .optIntoHttpResponseHeaders(HeaderRedactor.default)
-                            )
-                            .build
-                            .toResource
-      corsConfig <- Resource.eval(IO.delay(config.at("cors").loadOrThrow[CorsConfig]))
-      corsPolicy <- Resource.eval(Cors.policy(corsConfig, appConfig.environment, application.httpConfig.baseUrl))
-      _          <- EmberServerBuilder
+      metricsOps       <- OtelMetrics.serverMetricsOps[IO]().toResource
+      serverMiddleware <- ServerMiddleware.builder[IO](spanData(summon[TelemetryContext].masking)).build.toResource
+      corsConfig       <- Resource.eval(IO.delay(config.at("cors").loadOrThrow[CorsConfig]))
+      corsPolicy       <- Resource.eval(Cors.policy(corsConfig, appConfig.environment, application.httpConfig.baseUrl))
+      _                <- EmberServerBuilder
              .default[IO]
              .withHost(application.httpConfig.host)
              .withPort(application.httpConfig.port)

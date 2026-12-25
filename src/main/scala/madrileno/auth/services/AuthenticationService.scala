@@ -104,7 +104,7 @@ class AuthenticationService(
       userAuth <- IdGenerator.generateId(UserAuthId).map(id => UserAuth(id, user.id, verifiedToken))
       _        <- userRepository.create(user, now)
       _        <- userAuthRepository.save(userAuth, now)
-      _        <- logger.info(s"Created new user: $user via ${verifiedToken.provider} (${verifiedToken.providerUserId})")
+      _        <- logger.info(s"Created new user ${user.id} via ${verifiedToken.provider}")
       _        <- user.emailAddress.fold(IO.unit) { email =>
              mailer.sendTransactionally(to = List(email.toString), template = WelcomeEmailTemplate(user.fullName), lang = Language.En).void
            }
