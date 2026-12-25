@@ -3,7 +3,7 @@ package madrileno.utils.observability
 import io.circe.DecodingFailure.Reason.{MissingField, WrongTypeExpectation}
 import io.circe.parser.parse
 import io.circe.{CursorOp, DecodingFailure, Json, ParsingFailure}
-import org.http4s.{Query, Uri}
+import org.http4s.{MediaType, Query, Uri}
 import pl.iterators.stir.server.directives.{BodyRedactor, LogRedaction, SensitiveNames, UriRedactor}
 import pureconfig.ConfigReader
 
@@ -40,6 +40,7 @@ final class Masking(showPersonalData: Boolean) {
   def body(contentType: Option[String], value: String): String = {
     val mediaType = contentType.fold("")(_.takeWhile(_ != ';').trim.toLowerCase)
     if (value.isEmpty) value
+    else if (isBinary(mediaType, value)) s"<${if (mediaType.isEmpty) "binary" else mediaType}>"
     else if (mediaType == "application/x-www-form-urlencoded") query(value)
     else
       parse(value) match {
@@ -48,8 +49,7 @@ final class Masking(showPersonalData: Boolean) {
           val lines  = value.linesIterator.map(line => jsonLine(line).toRight(line)).toList
           val isJson = mediaType.endsWith("json") || brokenJson.matcher(value).lookingAt()
           if (isJson && lines.exists(_.left.exists(!_.isBlank))) s"<invalid JSON, ${value.length} chars>"
-          else if (lines.exists(_.isRight)) lines.map(_.fold(line => text(namedValues.masked(line)), identity)).mkString("\n")
-          else text(namedValues.masked(value))
+          else text(namedValues.masked(if (lines.exists(_.isRight)) lines.map(_.merge).mkString("\n") else value))
       }
   }
 
@@ -102,6 +102,12 @@ final class Masking(showPersonalData: Boolean) {
       .map(parsed => s"$prefix${json(parsed).noSpaces}")
   }
 
+  private def isBinary(mediaType: String, value: String): Boolean = {
+    val isText      = mediaType.startsWith("text/") || textSubtypes.exists(mediaType.endsWith)
+    def looksBinary = value.exists(char => char == '\uFFFD' || (char.isControl && !char.isWhitespace))
+    !isText && (MediaType.parse(mediaType).exists(_.binary) || looksBinary)
+  }
+
   private val maskNames: Uri => Uri = UriRedactor.query(hides).andThen(UriRedactor.userInfo).andThen(UriRedactor.fragment(hides))
 
   private def query(value: String): String = uri(Uri(query = Query.unsafeFromString(value))).query.renderString
@@ -145,6 +151,7 @@ object Masking {
     "access control allow credentials",
     "auth provider",
     "authorization endpoint",
+    "completion tokens",
     "email notifications",
     "email verified",
     "flag key",
@@ -155,12 +162,14 @@ object Masking {
     "max tokens",
     "output tokens",
     "phone verified",
+    "prompt tokens",
     "public key",
     "sec ch ua mobile",
     "session count",
     "sort key",
     "storage key",
     "targeting key",
+    "token count",
     "token endpoint",
     "token type",
     "total tokens"
@@ -171,6 +180,8 @@ object Masking {
   private[observability] val Mask = BodyRedactor.Mask
 
   private val MaxDepth = 256
+
+  private val textSubtypes = List("json", "xml", "x-www-form-urlencoded")
 
   private val brokenJson = """\s*(?:\{|\[\s*[\[{"])""".r.pattern
 

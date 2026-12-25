@@ -8,17 +8,19 @@ private[observability] final class NamedValues(hides: String => Boolean) {
 
   def masked(text: String): String = maskPairs(maskElements(text))
 
+  private def hidesValueOf(name: String): Boolean = !errorOrSourceFile.matcher(name).find() && hides(name)
+
   private def maskElements(text: String): String =
     maskAfter(openingTag, text) { tag =>
       val name = tag.group("name")
-      Option.when(hides(name.substring(name.indexOf(':') + 1)) && !tag.group().endsWith("/>")) {
+      Option.when(hidesValueOf(name.substring(name.indexOf(':') + 1)) && !tag.group().endsWith("/>")) {
         Some(text.indexOf(s"</$name", tag.end)).filter(_ >= 0).getOrElse(text.length)
       }
     }
 
   private def maskPairs(text: String): String =
     maskAfter(nameAndSeparator, text) { pair =>
-      Option.when(hides(pair.group("name"))) {
+      Option.when(hidesValueOf(pair.group("name"))) {
         val quote = Option(pair.group("quote"))
         val value = valueAfter(quote.getOrElse("")).matcher(text).region(pair.end, text.length)
         val end   = if (value.lookingAt()) value.end else pair.end
@@ -66,10 +68,12 @@ private[observability] object NamedValues {
   private val openingTag: Pattern = """<(?<name>[A-Za-z_][\w.:-]*+)(?:\s[^<>]*+)?>""".r.pattern
 
   private val nameAndSeparator: Pattern =
-    """(?<![\w.-])(?<name>[A-Za-z_][\w.-]*+)\\?["']?\s{0,8}[:=]\s{0,8}(?<quote>\\?["'])?""".r.pattern
+    """(?:(?<![\w.-])|(?<=(?<![\w.-])--))(?<name>[A-Za-z_][\w.-]*+)\\?["']?\]?\s{0,8}(?:=>|[:=])\s{0,8}(?<quote>\\?["'])?""".r.pattern
+
+  private val errorOrSourceFile: Pattern = """(?:Error|Exception|\.(?:java|scala|kt|js|ts|py|rb|go|php|cs))$""".r.pattern
 
   private val quotedOrBracket: Pattern =
-    """(?s)"(?:[^"\\]++|\\.)*+"|'(?:[^'\\]++|\\.)*+'|\\"(?:[^"\\]++|\\(?!").)*+\\"|[{}\[\]()]""".r.pattern
+    """(?s)"(?:[^"\\]++|\\.)*+"|'(?:[^'\\]++|\\.)*+'|\\"(?:[^"\\]++|\\(?!").)*+\\"|\\'(?:[^'\\]++|\\(?!').)*+\\'|[{}\[\]()]""".r.pattern
 
   private val valueAfter: Map[String, Pattern] = Map(
     "\""   -> """(?s)(?:[^"\\]++|\\.)*+""".r.pattern,

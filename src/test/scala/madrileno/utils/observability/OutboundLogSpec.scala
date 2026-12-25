@@ -224,6 +224,12 @@ class OutboundLogSpec extends AsyncWordSpec with AsyncIOSpec with Matchers {
       }
     }
 
+    "log an answer in a binary format by its type only, also when http4s takes the type for text" in {
+      partner(200, "application/x-protobuf", "\n\u0003Ann\u0012\f+48600100200\u0018\u0007")
+        .use { case (port, _) => send(order(port), debugLevel) }
+        .asserting(_.lines.last should (include("<application/x-protobuf>") and not include "Ann" and not include "+48600100200"))
+    }
+
     "log a refused connection once, as a warning with its cause and without the key in the URL" in {
       partner(200, "text/plain", "")
         .use { case (port, _) => IO.pure(port) }

@@ -1,7 +1,6 @@
 package madrileno.utils.observability
 
 import cats.effect.IO
-import org.http4s.MediaType
 import sttp.client4.logging.{Log, ResponseTimings}
 import sttp.client4.{GenericRequest, ResponseException, StringBody}
 import sttp.model.{Header, HeaderNames, ResponseMetadata}
@@ -70,17 +69,11 @@ final class OutboundLog(level: Int)(using tc: TelemetryContext) extends Log[IO] 
     if (enabled.getOrElse(true)) headers.map(header => s"${header.name}: ${value(header)}").mkString(" Headers(", ", ", ")") else ""
   }
 
-  private def shownBody(contentType: Option[String], text: String): String =
-    contentType.flatMap(MediaType.parse(_).toOption) match {
-      case Some(mediaType) if mediaType.binary && !textSubtypes.exists(mediaType.subType.endsWith) =>
-        s" body=<${mediaType.mainType}/${mediaType.subType}>"
-      case _ => s""" body="${tc.masking.body(contentType, text)}""""
-    }
+  private def shownBody(contentType: Option[String], text: String): String = s""" body="${tc.masking.body(contentType, text)}""""
 
   private def took(duration: Option[Duration]): String = duration.fold("")(time => s" in ${time.toMillis} ms")
 }
 
 object OutboundLog {
-  private val urlHeaders   = Set("location", "referer")
-  private val textSubtypes = List("json", "xml", "x-www-form-urlencoded")
+  private val urlHeaders = Set("location", "referer")
 }

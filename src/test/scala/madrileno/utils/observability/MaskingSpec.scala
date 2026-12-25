@@ -39,6 +39,9 @@ class MaskingSpec extends AnyWordSpec with Matchers {
         "max_tokens",
         "idempotencyKey",
         "publicKey",
+        "promptTokens",
+        "completion_tokens",
+        "tokenCount",
         "authProvider",
         "phoneVerified"
       )
@@ -136,6 +139,23 @@ class MaskingSpec extends AnyWordSpec with Matchers {
       masking.body(Some("text/plain"), "Login(token=Token(s3cret, Some(s3cret)), page=2)") shouldBe "Login(token=REDACTED, page=2)"
     }
 
+    "mask a value that spans lines, next to a line of JSON as well" in {
+      masking.body(Some("text/html"), "<p>\n{\"id\":1}\n<PrivateKey>\nMIIEv\nQIBAD\n</PrivateKey>\n{\"token\":\"s3cret\"}\n<id>7</id>") shouldBe
+        "<p>\n{\"id\":1}\n<PrivateKey>REDACTED</PrivateKey>\n{\"token\":\"REDACTED\"}\n<id>7</id>"
+    }
+
+    "mask options and the dumps of other languages" in {
+      masking.body(Some("text/plain"), "mysqldump --port=3306 --password=hunter2") shouldBe "mysqldump --port=3306 --password=REDACTED"
+      masking.body(Some("text/plain"), """dump {"password"=>"hunter2", "id"=>7}""") shouldBe """dump {"password"=>"REDACTED", "id"=>7}"""
+      masking.body(Some("text/plain"), "Array\n(\n    [password] => hunter2\n    [id] => 7\n)") shouldBe
+        "Array\n(\n    [password] => REDACTED\n    [id] => 7\n)"
+    }
+
+    "show errors and stack traces whose class names sound secret" in {
+      val trace = "java.security.InvalidKeyException: Illegal key size\n\tat com.shop.TokenFilter.check(TokenFilter.java:55)\nKeyError: 'order_id'"
+      masking.body(Some("text/plain"), trace) shouldBe trace
+    }
+
     "mask what is left of a value that was cut off" in {
       masking.body(Some("application/xml"), "<r><id>7</id><Password>hunt") shouldBe "<r><id>7</id><Password>REDACTED"
       masking.body(Some("text/plain"), """[warn] "token": "s3cr""") shouldBe """[warn] "token": "REDACTED"""
@@ -164,7 +184,10 @@ class MaskingSpec extends AnyWordSpec with Matchers {
         "<Password>" * 20000,
         "token={" * 40000,
         "token=()" * 40000,
-        "token={\"" + "\\\"" * 100000
+        "token={\"" + "\\\"" * 100000,
+        "token=(" + "\\'" * 40000,
+        "token=(" + "it\\'s " * 20000,
+        "token=('" + "\\'\\\"" * 20000
       )
         .foreach(masking.body(Some("text/plain"), _))
       (Deadline.now - started) should be < 5.seconds
