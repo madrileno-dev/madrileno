@@ -126,9 +126,20 @@ class MaskingSpec extends AnyWordSpec with Matchers {
         """<script>{"token": "REDACTED", "page": 2}</script>"""
     }
 
+    "mask a whole object, array or argument list that follows a name" in {
+      masking.body(Some("text/html"), """<script>{"token":{"value":"s3}cret","tail":"s3cret"},"page":2}</script>""") shouldBe
+        """<script>{"token":REDACTED,"page":2}</script>"""
+      masking.body(Some("text/html"), """<script>var state = {tokens: ["s3cret", ["s3cret"]], page: 2}</script>""") shouldBe
+        """<script>var state = {tokens: REDACTED, page: 2}</script>"""
+      masking.body(Some("text/plain"), """payload "{\"token\":{\"value\":\"s3}cret\"},\"page\":2}" refused""") shouldBe
+        """payload "{\"token\":REDACTED,\"page\":2}" refused"""
+      masking.body(Some("text/plain"), "Login(token=Token(s3cret, Some(s3cret)), page=2)") shouldBe "Login(token=REDACTED, page=2)"
+    }
+
     "mask what is left of a value that was cut off" in {
       masking.body(Some("application/xml"), "<r><id>7</id><Password>hunt") shouldBe "<r><id>7</id><Password>REDACTED"
       masking.body(Some("text/plain"), """[warn] "token": "s3cr""") shouldBe """[warn] "token": "REDACTED"""
+      masking.body(Some("text/plain"), """[warn] "token": {"value": "s3cret", "tail": ["s3""") shouldBe """[warn] "token": REDACTED"""
     }
 
     "mask streams of JSON line by line" in {
@@ -144,7 +155,17 @@ class MaskingSpec extends AnyWordSpec with Matchers {
 
     "stay fast on long text" in {
       val started = Deadline.now
-      List("a" * 200000, "a=" * 100000, "<a>" * 60000, "\"" * 200000, "token=\"" + "\\\"" * 100000, "<Password>" * 20000)
+      List(
+        "a" * 200000,
+        "a=" * 100000,
+        "<a>" * 60000,
+        "\"" * 200000,
+        "token=\"" + "\\\"" * 100000,
+        "<Password>" * 20000,
+        "token={" * 40000,
+        "token=()" * 40000,
+        "token={\"" + "\\\"" * 100000
+      )
         .foreach(masking.body(Some("text/plain"), _))
       (Deadline.now - started) should be < 5.seconds
     }

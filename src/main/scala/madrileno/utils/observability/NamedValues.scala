@@ -19,10 +19,29 @@ private[observability] final class NamedValues(hides: String => Boolean) {
   private def maskPairs(text: String): String =
     maskAfter(nameAndSeparator, text) { pair =>
       Option.when(hides(pair.group("name"))) {
-        val value = valueAfter(Option(pair.group("quote")).getOrElse("")).matcher(text).region(pair.end, text.length)
-        if (value.lookingAt()) value.end else pair.end
+        val quote = Option(pair.group("quote"))
+        val value = valueAfter(quote.getOrElse("")).matcher(text).region(pair.end, text.length)
+        val end   = if (value.lookingAt()) value.end else pair.end
+        if (quote.isEmpty && end < text.length && "{[(".contains(text.charAt(end))) endOfGroup(text, end) else end
       }
     }
+
+  private def endOfGroup(text: String, start: Int): Int = {
+    val tokens = quotedOrBracket.matcher(text)
+
+    @tailrec
+    def loop(from: Int, depth: Int): Int =
+      if (!tokens.find(from)) text.length
+      else
+        text.charAt(tokens.start) match {
+          case '{' | '[' | '('               => loop(tokens.end, depth + 1)
+          case '}' | ']' | ')' if depth == 1 => tokens.end
+          case '}' | ']' | ')'               => loop(tokens.end, depth - 1)
+          case _                             => loop(tokens.end, depth)
+        }
+
+    loop(start, depth = 0)
+  }
 
   private def maskAfter(opening: Pattern, text: String)(endOfHidden: Matcher => Option[Int]): String = {
     val openings = opening.matcher(text)
@@ -48,6 +67,9 @@ private[observability] object NamedValues {
 
   private val nameAndSeparator: Pattern =
     """(?<![\w.-])(?<name>[A-Za-z_][\w.-]*+)\\?["']?\s{0,8}[:=]\s{0,8}(?<quote>\\?["'])?""".r.pattern
+
+  private val quotedOrBracket: Pattern =
+    """(?s)"(?:[^"\\]++|\\.)*+"|'(?:[^'\\]++|\\.)*+'|\\"(?:[^"\\]++|\\(?!").)*+\\"|[{}\[\]()]""".r.pattern
 
   private val valueAfter: Map[String, Pattern] = Map(
     "\""   -> """(?s)(?:[^"\\]++|\\.)*+""".r.pattern,
