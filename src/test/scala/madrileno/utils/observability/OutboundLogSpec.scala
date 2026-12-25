@@ -12,11 +12,13 @@ import io.opentelemetry.sdk.trace.data.SpanData
 import madrileno.support.{LogCapture, RecordingTracer}
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
+import sttp.client4.circe.{asJson, asJsonEither}
 import sttp.client4.httpclient.fs2.HttpClientFs2Backend
 import sttp.client4.logging.LoggingBackend
-import sttp.client4.{Request, Response, ResponseException, UriContext, basicRequest}
+import sttp.client4.{Request, Response, ResponseException, SttpClientException, UriContext, asStringOrFail, basicRequest}
 import sttp.model.{Header, ResponseMetadata, StatusCode}
 
+import java.io.{PrintWriter, StringWriter}
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets.UTF_8
 import java.util.concurrent.atomic.AtomicReference
@@ -27,8 +29,8 @@ class OutboundLogSpec extends AsyncWordSpec with AsyncIOSpec with Matchers {
   private val debugLevel = 4
   private val infoLevel  = 3
 
-  private final case class Exchange(
-    result: Either[Throwable, Response[Either[String, String]]],
+  private final case class Exchange[T](
+    result: Either[Throwable, Response[T]],
     logged: List[ILoggingEvent],
     span: SpanData,
     traceparent: Option[String]) {
@@ -64,11 +66,11 @@ class OutboundLogSpec extends AsyncWordSpec with AsyncIOSpec with Matchers {
       }) { case (server, _) => IO.blocking(server.stop(0)) }
       .map { case (server, traceparent) => (server.getAddress.getPort, IO(traceparent.get)) }
 
-  private def send(
-    request: Request[Either[String, String]],
+  private def send[T](
+    request: Request[T],
     level: Int,
     traceparent: IO[Option[String]] = IO.none
-  ): IO[Exchange] =
+  ): IO[Exchange[T]] =
     HttpClientFs2Backend.resource[IO]().use { http =>
       RecordingTracer.create.flatMap { recorder =>
         given TelemetryContext = recorder.context
@@ -93,6 +95,12 @@ class OutboundLogSpec extends AsyncWordSpec with AsyncIOSpec with Matchers {
         logged.filter(_.getLoggerName == classOf[OutboundLog].getName).map(_.getFormattedMessage).mkString("\n")
       }
     }
+
+  private def stackTrace(error: Throwable): String = {
+    val text = new StringWriter
+    error.printStackTrace(new PrintWriter(text))
+    text.toString
+  }
 
   private def order(port: Int): Request[Either[String, String]] =
     basicRequest
@@ -151,6 +159,51 @@ class OutboundLogSpec extends AsyncWordSpec with AsyncIOSpec with Matchers {
         .asserting { logged =>
           logged.foreach(_ should (include("\"orderId\":7") and not include "s3cret"))
           logged.headOption.getOrElse("") should include("at .orderId: Got value '7' with wrong type, expecting string")
+        }
+    }
+
+    "leave the answer to the app when a call fails, but not in the text of the error" in {
+      val body = """{"orderId":"o-1","token":"s3cret","email":"bob@example.com"}"""
+      partner(500, "application/json", body)
+        .use { case (port, _) => send(order(port).response(asStringOrFail), debugLevel) }
+        .asserting { exchange =>
+          val error = exchange.result.left.getOrElse(fail("expected a failure"))
+          stackTrace(error) should (include("statusCode: 500") and include("\"orderId\":\"o-1\"") and not include "s3cret" and not include "bob@")
+          stackTrace(error) should not include "api-key-1"
+          exchange.everything should (include("statusCode: 500") and not include "s3cret" and not include "bob@")
+          ResponseException.find(error).collect { case ResponseException.UnexpectedStatusCode(answer, _) => answer } shouldBe Some(body)
+          error shouldBe a[SttpClientException.ResponseHandlingException[?]]
+        }
+    }
+
+    "do the same for a failure that is returned, since the app may raise it" in {
+      val body = """{"orderId":7,"token":"s3cret","email":"bob@example.com"}"""
+      List(500, 200)
+        .traverse(status =>
+          partner(status, "application/json", body).use { case (port, _) => send(order(port).response(asJson[Map[String, String]]), debugLevel) }
+        )
+        .asserting { exchanges =>
+          val errors = exchanges.map(_.result.flatMap(_.body).left.getOrElse(fail("expected a failure")))
+          errors.foreach(stackTrace(_) should (not include "s3cret" and not include "bob@"))
+          errors.map(_.getMessage) shouldBe List(
+            """statusCode: 500, response: {"orderId":7,"token":"REDACTED","email":"REDACTED"}""",
+            "at .orderId: Got value '7' with wrong type, expecting string"
+          )
+          errors.collect {
+            case ResponseException.UnexpectedStatusCode(answer, _)        => answer
+            case ResponseException.DeserializationException(answer, _, _) => answer
+          } shouldBe List(body, body)
+        }
+    }
+
+    "name the type of an answer that was decoded, since its text can't be masked by name" in {
+      partner(500, "application/json", """{"token":"s3cret"}""")
+        .use { case (port, _) => send(order(port).response(asJsonEither[Map[String, String], Map[String, String]]), debugLevel) }
+        .asserting { exchange =>
+          val error = exchange.result.flatMap(_.body).left.getOrElse(fail("expected a failure"))
+          stackTrace(error) should (include("statusCode: 500, response: <") and not include "s3cret")
+          ResponseException.find(error).collect { case ResponseException.UnexpectedStatusCode(answer, _) => answer } shouldBe
+            Some(Map("token" -> "s3cret"))
         }
     }
 

@@ -27,7 +27,7 @@ private class OpenTelemetryTracingBackend[P](delegate: WebSocketStreamBackend[IO
                         .adaptError { case error => OutboundErrors.masked(error, tc.masking) }
           _ <- span.addAttribute(Attribute("http.response.status_code", response.code.code.toLong))
           _ <- IO.whenA(response.code.isClientError || response.code.isServerError)(span.setStatus(StatusCode.Error))
-        } yield response
+        } yield OutboundErrors.masked(response, tc.masking)
       }
   }
 }
