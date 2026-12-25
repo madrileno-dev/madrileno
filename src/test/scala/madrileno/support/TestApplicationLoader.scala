@@ -2,6 +2,7 @@ package madrileno.support
 
 import cats.effect.std.{SecureRandom, Supervisor}
 import cats.effect.unsafe.IORuntime
+import cats.effect.unsafe.implicits.global
 import cats.effect.{Clock, IO}
 import io.opentelemetry.api.OpenTelemetry
 import madrileno.auction.gateways.VivinoGateway
@@ -16,7 +17,7 @@ import madrileno.utils.events.bus.EventBusRuntime
 import madrileno.utils.events.outbox.OutboxConfig
 import madrileno.utils.http.RateLimiterRuntime
 import madrileno.utils.mailer.MailerConfig
-import madrileno.utils.observability.TelemetryContext
+import madrileno.utils.observability.{LogFields, TelemetryContext}
 import madrileno.utils.resilience.CircuitBreakerRuntime
 import madrileno.utils.task.{Scheduler, SchedulerConfig}
 import org.scalatest.{BeforeAndAfterAll, Suite}
@@ -36,7 +37,7 @@ trait TestApplicationLoader extends TestDatabase with BeforeAndAfterAll { self: 
   given MeterProvider[IO]  = MeterProvider.noop[IO]
   given Tracer[IO]         = Tracer.noop[IO]
   given Meter[IO]          = Meter.noop[IO]
-  given TelemetryContext   = TelemetryContext(Meter.noop[IO], Tracer.noop[IO], OpenTelemetry.noop())
+  given TelemetryContext   = TelemetryContext(Meter.noop[IO], Tracer.noop[IO], OpenTelemetry.noop(), fields = LogFields.create.unsafeRunSync())
   given Supervisor[IO]     = applicationResources.allocate(Supervisor[IO])
   given SecureRandom[IO]   = TestGivens.secureRandom
 

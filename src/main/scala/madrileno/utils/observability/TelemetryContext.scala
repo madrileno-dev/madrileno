@@ -9,4 +9,5 @@ final case class TelemetryContext(
   meter: Meter[IO],
   tracer: Tracer[IO],
   underlying: OpenTelemetry,
-  masking: Masking = Masking.default)
+  masking: Masking = Masking.default,
+  fields: LogFields = LogFields.none)

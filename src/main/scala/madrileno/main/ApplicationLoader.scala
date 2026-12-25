@@ -31,7 +31,7 @@ import org.http4s.server.websocket.WebSocketBuilder2
 import org.http4s.{EntityEncoder, Headers, HttpRoutes, MediaType, Response, Status}
 import org.typelevel.otel4s.Attribute
 import pl.iterators.baklava.http4s.routes.BaklavaRoutes
-import pl.iterators.stir.server.Route
+import pl.iterators.stir.server.{Directive, Directive0, Route}
 import pl.iterators.stir.server.directives.{CredentialsHelper, RouteDirectives}
 import pureconfig.*
 import pureconfig.error.ConfigReaderException
@@ -191,22 +191,30 @@ class ApplicationLoader(
     }
   }
 
+  private def logResponse(ctx: Map[String, String]): Directive0 =
+    logResult(logAction = Some(logActionFor(ctx)), redaction = telemetryContext.masking.requestLog)
+
+  private def withLogFields(fields: Map[String, String]): Directive0 =
+    Directive(inner => ctx => telemetryContext.fields.scope(fields)(inner(())(ctx)))
+
   def routes(ws: WebSocketBuilder2[IO]): Route = {
     onSuccess(traceFields) { initialCtx =>
-      val logAction   = logActionFor(initialCtx)
-      val logResponse = logResult(logAction = Some(logAction), redaction = telemetryContext.masking.requestLog)
-      logRequest(logAction = Some(logAction), redaction = telemetryContext.masking.requestLog) {
-        handleExceptions(exceptionHandler(logResponse)) {
-          handleRejections(rejectionHandler(logResponse)) {
+      logRequest(logAction = Some(logActionFor(initialCtx)), redaction = telemetryContext.masking.requestLog) {
+        handleExceptions(exceptionHandler(logResponse(initialCtx))) {
+          handleRejections(rejectionHandler(logResponse(initialCtx))) {
             apiVersionPrefix {
               authenticateOrRejectWithChallenge(userAuthenticator) { auth =>
-                handleExceptions(exceptionHandler(logResponse)) {
-                  handleRejections(rejectionHandler(logResponse)) {
-                    onSuccess(telemetryContext.tracer.currentSpanOrNoop.flatMap(_.addAttribute(Attribute("app.user.id", auth.userId.toString)))) {
-                      logResponse {
-                        onSuccess(telemetryContext.tracer.propagate(Headers.empty)) { newHeaders =>
-                          mapResponseHeaders(_ ++ newHeaders) {
-                            route(auth) ~ route ~ wsRoutes(auth, ws) ~ wsRoutes(ws)
+                val userFields      = Map("user_id" -> auth.userId.toString)
+                val logUserResponse = logResponse(initialCtx ++ userFields)
+                withLogFields(userFields) {
+                  handleExceptions(exceptionHandler(logUserResponse)) {
+                    handleRejections(rejectionHandler(logUserResponse)) {
+                      onSuccess(telemetryContext.tracer.currentSpanOrNoop.flatMap(_.addAttribute(Attribute("app.user.id", auth.userId.toString)))) {
+                        logUserResponse {
+                          onSuccess(telemetryContext.tracer.propagate(Headers.empty)) { newHeaders =>
+                            mapResponseHeaders(_ ++ newHeaders) {
+                              route(auth) ~ route ~ wsRoutes(auth, ws) ~ wsRoutes(ws)
+                            }
                           }
                         }
                       }
@@ -214,7 +222,7 @@ class ApplicationLoader(
                   }
                 }
               } ~
-                logResponse {
+                logResponse(initialCtx) {
                   onSuccess(telemetryContext.tracer.propagate(Headers.empty)) { newHeaders =>
                     mapResponseHeaders(_ ++ newHeaders) {
                       route ~ wsRoutes(ws)

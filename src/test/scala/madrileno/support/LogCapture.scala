@@ -14,7 +14,12 @@ object LogCapture {
       LoggerFactory.getILoggerFactory match {
         case context: LoggerContext =>
           val root     = context.getLogger(Logger.ROOT_LOGGER_NAME)
-          val appender = new ListAppender[ILoggingEvent]
+          val appender = new ListAppender[ILoggingEvent] {
+            override def append(event: ILoggingEvent): Unit = {
+              event.prepareForDeferredProcessing()
+              super.append(event)
+            }
+          }
           appender.start()
           root.addAppender(appender)
           (root, appender)

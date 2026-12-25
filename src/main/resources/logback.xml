@@ -4,7 +4,7 @@
 
     <appender name="Console" class="ch.qos.logback.core.ConsoleAppender">
         <encoder>
-            <pattern>%d{"yyyy-MM-dd HH:mm:ss.SSS"} %-5level %thread %logger{36} - [trace_id=%X{trace_id:--} span_id=%X{span_id:--} trace_flags=%X{trace_flags:--}] %msg%n</pattern>
+            <pattern>%d{"yyyy-MM-dd HH:mm:ss.SSS"} %-5level %thread %logger{36} - [trace_id=%X{trace_id:--} span_id=%X{span_id:--} trace_flags=%X{trace_flags:--} user_id=%X{user_id:--}] %msg%n</pattern>
         </encoder>
     </appender>
 
@@ -12,12 +12,12 @@
         <file>logs/madrileno.log</file>
         <append>true</append>
         <encoder>
-            <pattern>%d{"yyyy-MM-dd HH:mm:ss.SSS"} %-5level %thread %logger{36} - [trace_id=%X{trace_id:--} span_id=%X{span_id:--} trace_flags=%X{trace_flags:--}] %msg%n</pattern>
+            <pattern>%d{"yyyy-MM-dd HH:mm:ss.SSS"} %-5level %thread %logger{36} - [trace_id=%X{trace_id:--} span_id=%X{span_id:--} trace_flags=%X{trace_flags:--} user_id=%X{user_id:--}] %msg%n</pattern>
         </encoder>
 
         <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
             <!-- rollover daily -->
-            <fileNamePattern>logs/sample-backend-%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+            <fileNamePattern>logs/madrileno-%d{yyyy-MM-dd}.%i.log</fileNamePattern>
             <!-- or whenever the file size reaches 64 MB -->
             <maxFileSize>64 MB</maxFileSize>
             <!-- keep 28 days' worth of history -->

@@ -6,12 +6,15 @@ import org.typelevel.log4cats.slf4j.Slf4jLogger
 
 trait LoggingSupport {
   protected def traceFields(using tc: TelemetryContext): IO[Map[String, String]] =
-    tc.tracer.currentSpanOrNoop.map { span =>
+    for {
+      span   <- tc.tracer.currentSpanOrNoop
+      fields <- tc.fields.current
+    } yield {
       val spanContext = span.context
       if (spanContext.isValid)
-        Map("trace_id" -> spanContext.traceIdHex, "span_id" -> spanContext.spanIdHex, "trace_flags" -> spanContext.traceFlags.toHex)
+        fields ++ Map("trace_id" -> spanContext.traceIdHex, "span_id" -> spanContext.spanIdHex, "trace_flags" -> spanContext.traceFlags.toHex)
       else
-        Map.empty
+        fields
     }
 
   def logger(using tc: TelemetryContext): SelfAwareStructuredLogger[IO] = new SelfAwareStructuredLogger[IO] {

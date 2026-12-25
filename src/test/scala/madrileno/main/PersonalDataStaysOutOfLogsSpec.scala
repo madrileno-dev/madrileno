@@ -4,7 +4,7 @@ import cats.effect.IO
 import cats.effect.testing.scalatest.AsyncIOSpec
 import ch.qos.logback.classic.spi.ILoggingEvent
 import madrileno.auth.domain.{FirebaseJwt, VerifiedExternalToken}
-import madrileno.auth.routers.dto.{AuthWithFirebaseRequest, AuthenticatedResponse}
+import madrileno.auth.routers.dto.{AuthWithFirebaseRequest, AuthWithOidcRequest, AuthenticatedResponse}
 import madrileno.support.{LogCapture, TestApplicationLoader, TestData}
 import madrileno.user.domain.FullName
 import madrileno.user.routers.dto.UserDto
@@ -35,8 +35,14 @@ class PersonalDataStaysOutOfLogsSpec extends AsyncWordSpec with AsyncIOSpec with
     call(Request[IO](Method.POST, Uri.unsafeFromString("/v1/auth/firebase")).withEntity(AuthWithFirebaseRequest(FirebaseJwt("test-token"))))
       .flatMap(_.as[AuthenticatedResponse])
 
+  private def signInWithOidc: IO[AuthenticatedResponse] =
+    call(Request[IO](Method.POST, Uri.unsafeFromString("/v1/auth/oidc/test-oidc")).withEntity(AuthWithOidcRequest("test-token")))
+      .flatMap(_.as[AuthenticatedResponse])
+
   private def getAs(session: AuthenticatedResponse, path: String): IO[Response[IO]] =
     call(Request[IO](Method.GET, Uri.unsafeFromString(path)).putHeaders(Authorization(Credentials.Token(AuthScheme.Bearer, session.jwt.unwrap))))
+
+  private def userOf(event: ILoggingEvent): Option[String] = Option(event.getMDCPropertyMap.get("user_id"))
 
   private def messages(logged: List[ILoggingEvent]): List[String] = logged.map(_.getFormattedMessage)
 
@@ -55,6 +61,27 @@ class PersonalDataStaysOutOfLogsSpec extends AsyncWordSpec with AsyncIOSpec with
           lines.exists(_.contains("\"emailAddress\":\"REDACTED\"")) shouldBe true
           lines.exists(_.contains("page=2")) shouldBe true
           lines.exists(line => line.contains("Created new user") && line.contains(me.id.toString)) shouldBe true
+        }
+    }
+
+    "carry the id of the signed-in user, and of nobody else" in {
+      LogCapture
+        .during(for {
+          ann       <- signIn
+          bob       <- signInWithOidc
+          annId     <- getAs(ann, "/v1/users/me?caller=ann").flatMap(_.as[UserDto]).map(_.id.toString)
+          bobId     <- getAs(bob, "/v1/users/me?caller=bob").flatMap(_.as[UserDto]).map(_.id.toString)
+          _         <- getAs(ann, "/v1/nothing?caller=ann")
+          signedOut <- LogCapture.during(call(Request[IO](Method.GET, Uri.unsafeFromString("/v1/health-check"))))
+        } yield (annId, bobId, signedOut._2))
+        .asserting { case ((annId, bobId, signedOut), logged) =>
+          annId should not be bobId
+          val responses =
+            logged.filter(event => event.getFormattedMessage.startsWith("HTTP/1.1 200") && event.getFormattedMessage.contains("fullName"))
+          responses.map(userOf) shouldBe List(Some(annId), Some(bobId))
+          logged.filter(_.getFormattedMessage.startsWith("HTTP/1.1 404")).map(userOf) shouldBe List(Some(annId))
+          signedOut.filter(_.getFormattedMessage.startsWith("HTTP/1.1")) should not be empty
+          signedOut.flatMap(userOf) shouldBe empty
         }
     }
   }

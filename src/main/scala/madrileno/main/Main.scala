@@ -12,7 +12,7 @@ import madrileno.utils.db.transactor.{PgConfig, PgTransactor}
 import madrileno.utils.events.bus.EventBusRuntime
 import madrileno.utils.http.{Cors, CorsConfig, RateLimiterRuntime}
 import madrileno.utils.lifecycle.releasedWithin
-import madrileno.utils.observability.{LoggingSupport, Masking, TelemetryContext}
+import madrileno.utils.observability.{LogFields, LoggingSupport, Masking, TelemetryContext}
 import madrileno.utils.resilience.CircuitBreakerRuntime
 import madrileno.utils.storage.{ObjectStoreRuntime, StorageConfig}
 import madrileno.utils.task.{Scheduler, SchedulerConfig}
@@ -89,7 +89,8 @@ object Main extends IOApp.Simple with LoggingSupport {
       given Tracer[IO] <- Resource.eval(summon[TracerProvider[IO]].get(appConfig.name))
       given MeterProvider[IO] = otel.meterProvider
       given Meter[IO] <- Resource.eval(summon[MeterProvider[IO]].get(appConfig.name))
-      given TelemetryContext = TelemetryContext(Meter[IO], Tracer[IO], otel.underlying, new Masking(maskingConfig.showPersonalData))
+      logFields       <- Resource.eval(LogFields.create)
+      given TelemetryContext = TelemetryContext(Meter[IO], Tracer[IO], otel.underlying, new Masking(maskingConfig.showPersonalData), logFields)
       _                      = OpenTelemetryAppender.install(otel.underlying)
       application <- services(config, appConfig).releasedWithin(
                        releaseTimeout,

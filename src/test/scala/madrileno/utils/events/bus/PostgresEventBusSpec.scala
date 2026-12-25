@@ -6,10 +6,10 @@ import cats.effect.{IO, Ref, Resource}
 import cats.syntax.all.*
 import fs2.Stream
 import io.opentelemetry.api.OpenTelemetry
-import madrileno.support.{TestData, TestTransactor}
+import madrileno.support.{LogCapture, TestData, TestTransactor}
 import madrileno.utils.db.transactor.{DB, DBInTransaction, NoOpenSession, Transactor}
 import madrileno.utils.events.EventCodec
-import madrileno.utils.observability.TelemetryContext
+import madrileno.utils.observability.{LogFields, TelemetryContext}
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
 import org.typelevel.otel4s.metrics.Meter
@@ -93,6 +93,28 @@ class PostgresEventBusResilienceSpec extends AsyncWordSpec with AsyncIOSpec with
   }
 
   "EventBusRuntime.postgres" should {
+    "not log as the user whose request subscribed first" in {
+      Supervisor[IO].use { sup =>
+        LogFields.create.flatMap { fields =>
+          given Supervisor[IO]   = sup
+          given TelemetryContext = TelemetryContext(Meter.noop[IO], Tracer.noop[IO], OpenTelemetry.noop(), fields = fields)
+          val name               = channel("eventbus_user_test")
+          val identifier         = Identifier.fromValue(name).toOption.getOrElse(fail(s"bad channel $name"))
+          val bus                = EventBusRuntime.postgres(transactor).topic[Sample](name, maxQueued = 64)
+          LogCapture
+            .during(fields.scope(Map("user_id" -> "u1"))(bus.subscribeAwait.use { stream =>
+              stream.take(1).compile.lastOrError.start.flatMap { sub =>
+                transactor.notify(identifier, "this is not json") *> bus.publish(Sample(1, "done")) *> sub.joinWithNever
+              }
+            }))
+            .timeout(testTimeout)
+            .asserting { case (_, logged) =>
+              logged.filter(_.getFormattedMessage.contains(name)).map(_.getMDCPropertyMap.get("user_id")) shouldBe List(null)
+            }
+        }
+      }
+    }
+
     "skip a notification it cannot decode and keep delivering later events" in {
       Supervisor[IO].use { sup =>
         given Supervisor[IO] = sup

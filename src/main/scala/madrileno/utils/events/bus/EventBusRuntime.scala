@@ -54,7 +54,7 @@ object EventBusRuntime {
       Ref.unsafe(Deferred.unsafe[IO, Unit])
 
     private val topic: IO[Topic[IO, E]] = Memoize {
-      Topic[IO, E].flatTap(t => supervisor.supervise(listenLoop(t).foreverM))
+      Topic[IO, E].flatTap(t => supervisor.supervise(tc.fields.scope(Map.empty)(listenLoop(t).foreverM)))
     }
 
     override def publish(event: E): IO[Unit] =
