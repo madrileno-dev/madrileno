@@ -56,6 +56,9 @@ final class Masking(showPersonalData: Boolean) {
     )
   }
 
+  def url(value: String): String =
+    Uri.fromString(value).fold(_ => text(value.takeWhile(char => char != '?' && char != '#')), uri(_).renderString)
+
   def failure(error: Throwable, alsoHide: Set[String] = Set.empty): String = error match {
     case failure: DecodingFailure =>
       val keys    = failure.history.collect { case CursorOp.DownField(key) => key; case CursorOp.Field(key) => key }
@@ -115,7 +118,7 @@ object Masking {
 
   def isPersonal(name: String): Boolean = !isShown(name) && personalNames(name)
 
-  private val Mask = BodyRedactor.Mask
+  private[observability] val Mask = BodyRedactor.Mask
 
   private val shownNames: Set[String]          = shown.map(normalized)
   private val personalNames: String => Boolean = SensitiveNames.matching(personal, suffixes = Set.empty)

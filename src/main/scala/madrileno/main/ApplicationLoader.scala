@@ -37,9 +37,9 @@ import pureconfig.*
 import pureconfig.error.ConfigReaderException
 import pureconfig.module.ip4s.*
 import sttp.capabilities.fs2.Fs2Streams
-import sttp.client4.logging.{LogConfig, LogLevel, Logger, LoggingBackend}
+import sttp.client4.logging.LoggingBackend
 import sttp.client4.opentelemetry.OpenTelemetryMetricsBackend
-import sttp.client4.{WebSocketStreamBackend, logging}
+import sttp.client4.WebSocketStreamBackend
 
 import java.io.File
 import java.net.URI
@@ -152,44 +152,18 @@ class ApplicationLoader(
 
   override def oneTimeTasks: List[OneTimeTask[?]] = super.oneTimeTasks :+ mailer.sendMailTask
 
-  private lazy val httpClientLogger: logging.Logger[IO] = new Logger[IO] {
-    override def apply(
-      level: LogLevel,
-      message: => String,
-      throwable: Option[Throwable],
-      context: Map[String, Any]
-    ): IO[Unit] = {
-      val contextMapped = context.view.mapValues(_.toString).toMap
-      level match {
-        case LogLevel.Trace => throwable.fold(logger.trace(contextMapped)(message))(logger.trace(contextMapped, _)(message))
-        case LogLevel.Debug => throwable.fold(logger.debug(contextMapped)(message))(logger.debug(contextMapped, _)(message))
-        case LogLevel.Info  => throwable.fold(logger.info(contextMapped)(message))(logger.info(contextMapped, _)(message))
-        case LogLevel.Warn  => throwable.fold(logger.warn(contextMapped)(message))(logger.warn(contextMapped, _)(message))
-        case LogLevel.Error => throwable.fold(logger.error(contextMapped)(message))(logger.error(contextMapped, _)(message))
-      }
-    }
-  }
-
   lazy val httpClient: WebSocketStreamBackend[IO, Fs2Streams[IO]] =
     OpenTelemetryTracingBackend(
       OpenTelemetryMetricsBackend(
-        LoggingBackend(httpBackend, httpClientLogger, LogConfig.Default.copy(logRequestBody = true, logResponseBody = true)),
+        LoggingBackend(httpBackend, new OutboundLog(logActionLevel), includeTimings = true, logResponseBody = true),
         telemetryContext.underlying
       )
     )
 
   private lazy val logActionLevel: Int = config.at("logging.loglevel-request-response").loadOrThrow[Int]
 
-  private def logActionFor(ctx: Map[String, String])(line: String): IO[Unit] = {
-    def masked = telemetryContext.masking.text(line)
-    logActionLevel match {
-      case 4 => logger.debug(ctx)(masked)
-      case 3 => logger.info(ctx)(masked)
-      case 2 => logger.warn(ctx)(masked)
-      case 1 => logger.error(ctx)(masked)
-      case _ => IO.unit
-    }
-  }
+  private def logActionFor(ctx: Map[String, String])(line: String): IO[Unit] =
+    logAt(logActionLevel, ctx)(telemetryContext.masking.text(line))
 
   private def logResponse(ctx: Map[String, String]): Directive0 =
     logResult(logAction = Some(logActionFor(ctx)), redaction = telemetryContext.masking.requestLog)

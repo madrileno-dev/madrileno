@@ -74,6 +74,16 @@ trait LoggingSupport {
     private def propagateNewContext(withNewCtx: Map[String, String] => IO[Unit]): IO[Unit] = propagateContext(Map.empty)(withNewCtx)
   }
 
+  protected def isLogged(level: Int): Boolean = level >= 1 && level <= 4
+
+  protected def logAt(level: Int, ctx: Map[String, String])(message: => String)(using TelemetryContext): IO[Unit] = level match {
+    case 4 => logger.debug(ctx)(message)
+    case 3 => logger.info(ctx)(message)
+    case 2 => logger.warn(ctx)(message)
+    case 1 => logger.error(ctx)(message)
+    case _ => IO.unit
+  }
+
   def loggerWithoutTracing: SelfAwareStructuredLogger[IO] = _logger
 
   private val _logger: SelfAwareStructuredLogger[IO] = Slf4jLogger.getLoggerFromClass[IO](getClass)

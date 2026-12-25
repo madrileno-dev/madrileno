@@ -120,6 +120,13 @@ class MaskingSpec extends AnyWordSpec with Matchers {
     }
   }
 
+  "url" should {
+    "drop the query of a URL it can't parse" in {
+      masking.url("https://p.example/x?token=s3cret&page=2") shouldBe "https://p.example/x?token=REDACTED&page=2"
+      masking.url("https://p.example/a b?token=s3cret") shouldBe "https://p.example/a b"
+    }
+  }
+
   "failure" should {
     "say where and what was wrong" in {
       val message = masking.failure(failureOf[Map[String, String]]("""{"count":7}"""))
