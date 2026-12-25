@@ -3,6 +3,7 @@ package madrileno.utils.featureflag.services
 import cats.effect.{Clock, IO, Ref, Resource}
 import cats.syntax.all.*
 import io.circe.Json
+import madrileno.utils.async.Memoize
 import madrileno.utils.cache.{Cache, CacheRuntime}
 import madrileno.utils.crypto.IdGenerator
 import madrileno.utils.db.dsl.Lock
@@ -10,8 +11,10 @@ import madrileno.utils.db.transactor.Transactor
 import madrileno.utils.events.bus.EventBus
 import madrileno.utils.featureflag.domain.*
 import madrileno.utils.featureflag.repositories.{FeatureFlagAuditRepository, FeatureFlagRepository, RuleRepository, SegmentRepository}
-import madrileno.utils.observability.{LoggingSupport, TelemetryContext}
+import madrileno.utils.observability.{LoggingSupport, OutageLog, TelemetryContext}
 import madrileno.utils.pagination.PageRequest
+import org.typelevel.otel4s.Attribute
+import org.typelevel.otel4s.metrics.Counter
 import pl.iterators.sealedmonad.syntax.*
 
 import java.time.Instant
@@ -289,7 +292,8 @@ class FeatureFlagServiceLive(
   private val invalidationEpoch: Ref[IO, Long] = Ref.unsafe(0L)
 
   private def invalidateFlag(key: FlagKey): IO[Unit] =
-    invalidationEpoch.update(_ + 1) *> flagCache.invalidate(key) *> clientFlagsCache.invalidate(())
+    invalidationEpoch.update(_ + 1) *> flagCache.invalidate(key) *> clientFlagsCache.invalidate(()) *>
+      reportedFallbacks.update(_.filterNot { case (reported, _) => reported == key })
 
   private val invalidateSegments: IO[Unit] =
     invalidationEpoch.update(_ + 1) *> segmentCache.invalidate(())
@@ -297,15 +301,21 @@ class FeatureFlagServiceLive(
   private def publishBestEffort(event: FeatureFlagEvent): IO[Unit] =
     eventBus.publish(event).handleErrorWith(t => logger.warn(t)(s"feature-flag event publish failed, peers stay stale until TTL: $event"))
 
+  private val invalidationOutage = new OutageLog
+
   private val invalidationLoop: IO[Nothing] = {
     eventBus.subscribeAwait
-      .use {
-        _.evalTap {
-          case FeatureFlagEvent.Invalidated(key) => invalidateFlag(key)
-          case FeatureFlagEvent.SegmentsChanged  => invalidateSegments
-        }.compile.drain
+      .use { events =>
+        invalidationOutage.recovered(logger.info("feature-flag invalidation stream works again")) *>
+          events
+            .evalTap {
+              case FeatureFlagEvent.Invalidated(key) => invalidateFlag(key)
+              case FeatureFlagEvent.SegmentsChanged  => invalidateSegments
+            }
+            .compile
+            .drain
       }
-      .handleErrorWith(t => logger.warn(t)("feature-flag invalidation stream failed, resubscribing")) *>
+      .handleErrorWith(t => invalidationOutage.failed(t)(logger.warn(t)("feature-flag invalidation stream failed, resubscribing until it works"))) *>
       IO.sleep(1.second)
   }.foreverM
 
@@ -340,6 +350,31 @@ class FeatureFlagServiceLive(
     else cachedLoad(segmentCache, (), transactor.inSession(segmentRepository.findAll).map(_.map(s => s.name -> s).toMap))
   }
 
+  private val fallbacks: IO[Counter[IO, Long]] = Memoize(summon[TelemetryContext].meter.counter[Long]("feature_flags.fallbacks").create)
+
+  private val reportedFallbacks: Ref[IO, Set[(FlagKey, EvaluationErrorCode)]] = Ref.unsafe(Set.empty)
+
+  private def countFallback(key: FlagKey, code: EvaluationErrorCode): IO[Unit] = {
+    val errorType = code match {
+      case EvaluationErrorCode.FlagNotFound => "flag_not_found"
+      case EvaluationErrorCode.TypeMismatch => "type_mismatch"
+      case EvaluationErrorCode.General      => "general"
+    }
+    fallbacks.flatMap(_.inc(Attribute("feature_flag.key", key.unwrap), Attribute("error.type", errorType)))
+  }
+
+  private def fallBack[T](
+    key: FlagKey,
+    default: T,
+    code: EvaluationErrorCode,
+    problem: String
+  ): IO[EvaluationDetail[T]] =
+    countFallback(key, code) *>
+      reportedFallbacks
+        .modify(reported => (reported + ((key, code)), !reported((key, code))))
+        .flatMap(isNew => logger.warn(s"$problem, so callers get their default; not logged again until the flag changes").whenA(isNew))
+        .as(EvaluationDetail(default, EvaluationReason.Error, Some(code), Some(problem)))
+
   private def evalDetail[T](
     key: FlagKey,
     default: T,
@@ -348,26 +383,20 @@ class FeatureFlagServiceLive(
   ): IO[EvaluationDetail[T]] =
     fetchFlag(key)
       .flatMap {
-        case None       => IO.pure(EvaluationDetail(default, EvaluationReason.Error, Some(EvaluationErrorCode.FlagNotFound)))
+        case None       => fallBack(key, default, EvaluationErrorCode.FlagNotFound, s"flag $key doesn't exist")
         case Some(flag) =>
-          fetchSegments(flag).map { segments =>
+          fetchSegments(flag).flatMap { segments =>
             val result = FlagEvaluationEngine.evaluate(flag, segments, ctx)
             extract(result.value) match {
-              case Some(v) => EvaluationDetail(v, result.reason)
+              case Some(v) => IO.pure(EvaluationDetail(v, result.reason))
               case None    =>
                 val actual = result.value.variantType
-                EvaluationDetail(
-                  default,
-                  EvaluationReason.Error,
-                  Some(EvaluationErrorCode.TypeMismatch),
-                  Some(s"flag ${flag.key} returned $actual; caller expected a different type")
-                )
+                fallBack(key, default, EvaluationErrorCode.TypeMismatch, s"flag $key returned $actual; caller expected a different type")
             }
           }
       }
       .handleErrorWith(t =>
-        logger
-          .warn(t)(s"feature-flag eval failed for $key, using default")
+        (countFallback(key, EvaluationErrorCode.General) *> logger.warn(t)(s"feature-flag eval failed for $key, using default"))
           .as(EvaluationDetail(default, EvaluationReason.Error, Some(EvaluationErrorCode.General), Option(t.getClass.getSimpleName)))
       )
 
