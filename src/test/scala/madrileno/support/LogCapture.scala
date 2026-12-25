@@ -11,7 +11,7 @@ import scala.jdk.CollectionConverters.*
 object LogCapture {
   def during[A](io: IO[A]): IO[(A, List[ILoggingEvent])] = {
     val attach = IO {
-      LoggerFactory.getILoggerFactory match {
+      classOf[LoggerFactory].synchronized(LoggerFactory.getILoggerFactory) match {
         case context: LoggerContext =>
           val root     = context.getLogger(Logger.ROOT_LOGGER_NAME)
           val appender = new ListAppender[ILoggingEvent] {
