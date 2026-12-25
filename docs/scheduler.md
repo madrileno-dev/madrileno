@@ -126,7 +126,7 @@ If the row insert and the task enqueue must succeed together (or fail together),
 
 The poll loop runs forever in the background:
 
-1. **Reserve permits** up to `concurrency` (default 10) from a semaphore — caps how many tasks run in parallel.
+1. **Reserve permits** up to `concurrency` (default 10) from a semaphore — caps how many tasks run in parallel. When all are taken, the loop goes on as soon as one is free; it waits for the polling interval only when it found fewer due rows than it had room for.
 2. **Pick rows** with `SELECT … FOR UPDATE SKIP LOCKED LIMIT n` so multiple scheduler instances don't race for the same row.
 3. **Mark picked rows** with the scheduler's name and a heartbeat timestamp.
 4. **Dispatch** each row to a fiber: start a heartbeat loop in the background, then call `task.execution(task)`.
