@@ -12,7 +12,7 @@ import madrileno.utils.db.transactor.{PgConfig, PgTransactor}
 import madrileno.utils.events.bus.EventBusRuntime
 import madrileno.utils.http.{Cors, CorsConfig, RateLimiterRuntime}
 import madrileno.utils.lifecycle.releasedWithin
-import madrileno.utils.observability.{LoggingSupport, TelemetryContext}
+import madrileno.utils.observability.{LoggingSupport, Masking, TelemetryContext}
 import madrileno.utils.resilience.CircuitBreakerRuntime
 import madrileno.utils.storage.{ObjectStoreRuntime, StorageConfig}
 import madrileno.utils.task.{Scheduler, SchedulerConfig}
@@ -43,17 +43,24 @@ object Main extends IOApp.Simple with LoggingSupport {
   private[main] def shutdownHookTimeout(config: ConfigSource): Duration =
     config.at("http.shutdown-timeout").load[FiniteDuration].fold(_ => Duration.Inf, _ + exitAfterDrain - haltHeadroom)
 
+  private[main] def personalDataWarning(environment: Environment, masking: Masking.Config): Option[String] =
+    Option.when(masking.showPersonalData && environment != Environment.Dev)(
+      s"Logs and traces show names, emails and other personal data with app.environment=$environment; unset LOG_SHOW_PERSONAL_DATA to mask them"
+    )
+
   override def run: IO[Unit] =
     (for {
-      config    <- Resource.eval(IO.delay(ConfigSource.default))
-      appConfig <- Resource.eval(IO.delay(config.at("app").loadOrThrow[AppConfig]))
-      _         <- Resource.eval(StartupSecurityCheck.enforce(appConfig.environment, config))
-      otel      <- OtelJava.autoConfigured[IO]()
+      config        <- Resource.eval(IO.delay(ConfigSource.default))
+      appConfig     <- Resource.eval(IO.delay(config.at("app").loadOrThrow[AppConfig]))
+      _             <- Resource.eval(StartupSecurityCheck.enforce(appConfig.environment, config))
+      maskingConfig <- Resource.eval(IO.delay(config.at("logging").loadOrThrow[Masking.Config]))
+      _             <- Resource.eval(personalDataWarning(appConfig.environment, maskingConfig).traverse_(loggerWithoutTracing.warn(_)))
+      otel          <- OtelJava.autoConfigured[IO]()
       given TracerProvider[IO] = otel.tracerProvider
       given Tracer[IO] <- Resource.eval(summon[TracerProvider[IO]].get(appConfig.name))
       given MeterProvider[IO] = otel.meterProvider
       given Meter[IO] <- Resource.eval(summon[MeterProvider[IO]].get(appConfig.name))
-      given TelemetryContext = TelemetryContext(Meter[IO], Tracer[IO], otel.underlying)
+      given TelemetryContext = TelemetryContext(Meter[IO], Tracer[IO], otel.underlying, new Masking(maskingConfig.showPersonalData))
       _                      = OpenTelemetryAppender.install(otel.underlying)
       application <- services(config, appConfig).releasedWithin(
                        releaseTimeout,

@@ -1,5 +1,7 @@
 package madrileno.main
 
+import madrileno.utils.config.Environment
+import madrileno.utils.observability.Masking
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import pureconfig.ConfigSource
@@ -23,6 +25,16 @@ class MainSpec extends AnyWordSpec with Matchers {
 
     "not cut the process short when the drain window is missing" in {
       Main.shutdownHookTimeout(ConfigSource.string("http {}")) shouldBe Duration.Inf
+    }
+  }
+
+  "Main.personalDataWarning" should {
+    "speak up when personal data is shown outside dev, and only then" in {
+      val shown  = Masking.Config(showPersonalData = true)
+      val masked = Masking.Config(showPersonalData = false)
+      Main.personalDataWarning(Environment.Prod, shown).getOrElse("") should include("LOG_SHOW_PERSONAL_DATA")
+      Main.personalDataWarning(Environment.Prod, masked) shouldBe None
+      Main.personalDataWarning(Environment.Dev, shown) shouldBe None
     }
   }
 }
