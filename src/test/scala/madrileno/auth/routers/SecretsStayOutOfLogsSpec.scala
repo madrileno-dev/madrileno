@@ -77,6 +77,29 @@ class SecretsStayOutOfLogsSpec extends AnyFunSpec with Matchers with TestApplica
     }
   }
 
+  describe("a request body that can't be decoded") {
+    it("is answered and logged with the place and the reason, without its values") {
+      val secret = "rt_live_0123456789"
+      val bodies = List(
+        s"""{"fullName":"Ann Lee","password":"hunter2","token":"$secret"}""",
+        s"""{"fullName":"Ann Lee","password":"hunter2","refreshToken":{"value":"$secret"}}"""
+      )
+      val (responses, logged) = capturingLogs {
+        bodies.map { body =>
+          val response = postRaw("/v1/auth/refresh-token", body)
+          (response.status, response.bodyText.compile.string.unsafeRunSync())
+        }
+      }
+
+      responses.map(_._1).distinct shouldBe List(Status.BadRequest)
+      responses.map(_._2).zip(List("Missing required field", "wrong type, expecting string")).foreach { case (response, reason) =>
+        response should (include("refreshToken") and include(reason) and not include secret)
+      }
+      logged.exists(line => line.contains("rejected") && line.contains(".refreshToken")) shouldBe true
+      List(secret, "hunter2", "Ann Lee").foreach(assertAbsent(logged, _))
+    }
+  }
+
   private def assertAbsent(logged: List[String], secret: String): Assertion =
     withClue(s"log lines containing a credential:\n${logged.filter(_.contains(secret)).mkString("\n")}\n") {
       logged.exists(_.contains(secret)) shouldBe false

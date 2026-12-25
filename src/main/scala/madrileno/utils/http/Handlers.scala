@@ -1,6 +1,7 @@
 package madrileno.utils.http
 
 import io.circe.DecodingFailure
+import io.circe.DecodingFailure.Reason.CustomReason
 import madrileno.utils.db.transactor.DatabaseUnavailable
 import madrileno.utils.observability.{LoggingSupport, TelemetryContext}
 import org.http4s.headers.{Allow, `WWW-Authenticate`}
@@ -103,7 +104,7 @@ trait Handlers extends LoggingSupport with BaseRouter {
       )
     }
 
-  def rejectionHandler(loggingDirective: Directive0)(using TelemetryContext): RejectionHandler =
+  def rejectionHandler(loggingDirective: Directive0)(using tc: TelemetryContext): RejectionHandler =
     RejectionHandler
       .newBuilder()
       // custom rejections
@@ -136,13 +137,17 @@ trait Handlers extends LoggingSupport with BaseRouter {
       .handle { case MalformedRequestContentRejection(msg, throwable) =>
         decodingFailure(throwable) match {
           case Some(df) =>
+            val message = df.reason match {
+              case CustomReason(message) => message
+              case _                     => tc.masking.reason(df)
+            }
             handlerComplete(
               BadRequest,
               "rejection:static-validation-failed",
               "Validation failed",
-              df.pathToRootString.fold(Option(df.message))((p: String) => Some(s"$p: ${df.message}")),
+              df.pathToRootString.fold(Option(message))((p: String) => Some(s"$p: $message")),
               Headers.empty,
-              df.pathToRootString.fold(Map("message" -> df.message))(p => Map("path" -> p, "message" -> df.message)),
+              df.pathToRootString.fold(Map("message" -> message))(p => Map("path" -> p, "message" -> message)),
               loggingDirective
             )
           case _ =>
