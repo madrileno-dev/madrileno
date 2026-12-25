@@ -28,6 +28,14 @@ object DispatchEvent {
   given DomainEventDescriptor[DispatchEvent] = DomainEventDescriptor("dispatch-event.v1", "dispatch", _.id)
 }
 
+final case class ContactEvent(id: UUID, email: String) derives EventCodec
+
+object ContactEvent {
+  import DispatchEvent.given
+
+  given DomainEventDescriptor[ContactEvent] = DomainEventDescriptor("dispatch-event.v1", "dispatch", _.id)
+}
+
 class OutboxDispatcherSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with TestTransactor {
 
   given TelemetryContext = TelemetryContext(Meter.noop[IO], Tracer.noop[IO], OpenTelemetry.noop())
@@ -96,6 +104,17 @@ class OutboxDispatcherSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
         _ <- runDelivery(d, "billing", e.id)
         n <- seen.get
       } yield n shouldBe 1
+    }
+
+    "drop an event it can't read, saying where but not quoting personal data" in {
+      val e = storedEvent(DispatchEvent(TestData.randomUuid(), "x"))
+        .copy(payload = Json.obj("id" -> TestData.randomUuid().asJson, "email" -> Json.arr(Json.fromString("Ann Lee"))))
+      val d = dispatcher(OutboxSubscription[ContactEvent]("billing")(_ => IO.pure(Reaction.Done)))
+      for {
+        _   <- seed(e, "billing")
+        _   <- runDelivery(d, "billing", e.id)
+        err <- lastError(e.id, "billing")
+      } yield err shouldBe Some("payload decode failed at .email: the value is masked")
     }
 
     "Drop marks failed with the reason and commits prior writes" in {

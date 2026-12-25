@@ -148,8 +148,8 @@ class MaskingSpec extends AnyWordSpec with Matchers {
       message should (include("at .user") and include("u1") and not include "s3cret")
     }
 
-    "mask an address in the path" in {
-      masking.failure(failureOf[Map[String, String]]("""{"ann@example.com":1}""")) should not include "ann"
+    "mask an address in the path and keep the rest of the path" in {
+      masking.failure(failureOf[Map[String, Map[String, Int]]]("""{"watchers":{"ann@example.com":"x"}}""")) shouldBe "at .watchers.REDACTED: Int"
     }
 
     "not quote broken JSON" in {

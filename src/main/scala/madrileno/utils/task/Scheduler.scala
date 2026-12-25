@@ -4,7 +4,7 @@ import cats.effect.std.{Semaphore, Supervisor}
 import cats.effect.{Clock, IO, Resource}
 import cats.syntax.all.*
 import madrileno.utils.db.transactor.{DB, Transactor}
-import madrileno.utils.observability.{LoggingSupport, SanitizedJson, TelemetryContext}
+import madrileno.utils.observability.{LoggingSupport, TelemetryContext}
 import org.typelevel.otel4s.Attribute
 import org.typelevel.otel4s.metrics.{Counter, Meter, UpDownCounter}
 import org.typelevel.otel4s.trace.StatusCode
@@ -57,7 +57,7 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
     oneTimeTasks: List[OneTimeTask[?]],
     customTasks: List[CustomTask[?]]
   ): IO[SchedulerRepository] = {
-    val repository = new SchedulerRepository(schedulerName, startTasks, oneTimeTasks, customTasks)
+    val repository = new SchedulerRepository(schedulerName, startTasks, oneTimeTasks, customTasks, summon[TelemetryContext].masking)
     logger.info(
       s"Starting scheduler with concurrency=$concurrency, pollingInterval=$pollingInterval, heartbeatInterval=$heartbeatInterval, missedHeartbeatLimit=$missedHeartbeatLimit, " +
         s"retryBaseDelay=$retryBaseDelay, retryBackoffRate=$retryBackoffRate, retryMaxDelay=$retryMaxDelay, maxRetries=$maxRetries, deleteUnresolvedAfter=$deleteUnresolvedAfter, " +
@@ -200,7 +200,7 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
       .catchNonFatal(task.descriptor.encoder(task.payload))
       .fold(
         thrown => s"<encoder threw ${thrown.getClass.getName}>",
-        encoded => (if (config.capturePayloads) encoded else SanitizedJson(encoded)).noSpaces
+        encoded => summon[TelemetryContext].masking.json(encoded, task.descriptor.maskedFields).noSpaces
       )
     val attributes = Seq(
       nameAttr,

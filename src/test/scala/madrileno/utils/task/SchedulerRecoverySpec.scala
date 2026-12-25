@@ -226,7 +226,7 @@ class SchedulerRecoverySpec extends AsyncWordSpec with AsyncIOSpec with Matchers
                       awaitLoggedFailures(appender, task.descriptor.taskName)
                     }
         } yield {
-          logged.head should include(".body.<key>")
+          logged.head should include("at .body.REDACTED: Int")
           logged.mkString should (not include "reset-token" and not include "ann@example.com")
         }
       }

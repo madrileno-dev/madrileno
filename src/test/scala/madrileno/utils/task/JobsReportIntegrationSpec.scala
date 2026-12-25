@@ -5,7 +5,7 @@ import cats.effect.{Clock, IO}
 import cats.syntax.all.*
 import io.opentelemetry.api.OpenTelemetry
 import madrileno.support.TestTransactor
-import madrileno.utils.observability.TelemetryContext
+import madrileno.utils.observability.{Masking, TelemetryContext}
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
 import org.typelevel.otel4s.metrics.Meter
@@ -26,7 +26,7 @@ class JobsReportIntegrationSpec extends AsyncWordSpec with AsyncIOSpec with Matc
     oneTime: List[OneTimeTask[?]] = Nil
   ): IO[JobsReport] =
     (scheduler.client.listTasks, Clock[IO].realTimeInstant).mapN { (rows, now) =>
-      JobsReport(recurring, oneTime, Nil, rows, scheduler.client.config, now)
+      JobsReport(recurring, oneTime, Nil, rows, scheduler.client.config, Masking.default, now)
     }
 
   private def hangingIs(health: JobHealth)(built: JobsReport): Boolean =

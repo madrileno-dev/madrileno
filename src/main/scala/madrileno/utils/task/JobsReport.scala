@@ -1,6 +1,7 @@
 package madrileno.utils.task
 
 import madrileno.utils.json.JsonProtocol.*
+import madrileno.utils.observability.Masking
 
 import java.time.Instant
 import scala.concurrent.duration.{Duration, FiniteDuration}
@@ -67,8 +68,12 @@ object JobsReport {
     customTasks: List[CustomTask[?]],
     rows: List[TaskRow],
     config: SchedulerConfig,
+    masking: Masking,
     now: Instant
   ): JobsReport = {
+    val descriptors  = recurringTasks.map(_.descriptor) ++ oneTimeTasks.map(_.descriptor) ++ customTasks.map(_.descriptor)
+    val maskedFields = descriptors.map(descriptor => descriptor.taskName -> descriptor.maskedFields).toMap
+
     def olderThan(instant: Instant, limit: Duration): Boolean = limit match {
       case finite: FiniteDuration => instant.isBefore(now.minusMillis(finite.toMillis))
       case _                      => false
@@ -81,7 +86,7 @@ object JobsReport {
       else JobHealth.Healthy
 
     def queued(row: TaskRow): QueuedJob = {
-      val raw = row.taskData.noSpaces
+      val shown = masking.json(row.taskData, maskedFields.getOrElse(row.taskName, Set.empty)).noSpaces
       QueuedJob(
         task = s"${row.taskName}/${row.taskInstance}",
         health = health(row),
@@ -90,13 +95,11 @@ object JobsReport {
         lastHeartbeat = row.lastHeartbeat,
         lastFailure = row.lastFailure,
         consecutiveFailures = row.consecutiveFailures.filter(_ > 0),
-        payload = if (raw.length > 120) raw.take(117) + "…" else raw
+        payload = if (shown.length > 120) shown.take(117) + "…" else shown
       )
     }
 
     val rowsByName = rows.groupBy(_.taskName)
-    val knownNames =
-      (recurringTasks.map(_.descriptor.taskName) ++ oneTimeTasks.map(_.descriptor.taskName) ++ customTasks.map(_.descriptor.taskName)).toSet
 
     val recurring = recurringTasks.map { task =>
       val row = rowsByName.get(task.descriptor.taskName).flatMap(_.headOption)
@@ -114,7 +117,7 @@ object JobsReport {
     val running  = rows.filter(_.picked).map(queued)
     val failing  = rows.filter(_.consecutiveFailures.exists(_ > 0)).sortBy(_.lastFailure.map(_.toEpochMilli * -1L)).map(queued)
     val overdue  = rows.map(queued).filter(_.health == JobHealth.Overdue).sortBy(_.nextRun)
-    val orphaned = rows.filterNot(row => knownNames.contains(row.taskName)).map(queued)
+    val orphaned = rows.filterNot(row => maskedFields.contains(row.taskName)).map(queued)
 
     val unhealthy = recurring.exists(_.health != JobHealth.Healthy) || running.exists(_.health == JobHealth.Stalled) || overdue.nonEmpty
 

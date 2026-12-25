@@ -62,7 +62,12 @@ final class Masking(showPersonalData: Boolean) {
   def failure(error: Throwable, alsoHide: Set[String] = Set.empty): String = error match {
     case failure: DecodingFailure =>
       val keys    = failure.history.collect { case CursorOp.DownField(key) => key; case CursorOp.Field(key) => key }
-      val path    = if (failure.history.isEmpty) "the top level" else text(CursorOp.opsToPath(failure.history))
+      val history = failure.history.map {
+        case CursorOp.DownField(key) => CursorOp.DownField(text(key))
+        case CursorOp.Field(key)     => CursorOp.Field(text(key))
+        case other                   => other
+      }
+      val path    = if (history.isEmpty) "the top level" else CursorOp.opsToPath(history)
       val message = failure.reason match {
         case _ if keys.exists(hides(_, alsoHide))  => "the value is masked"
         case WrongTypeExpectation(expected, value) => DecodingFailure(WrongTypeExpectation(expected, json(value, alsoHide)), Nil).message

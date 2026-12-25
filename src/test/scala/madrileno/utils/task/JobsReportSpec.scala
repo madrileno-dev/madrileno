@@ -2,6 +2,7 @@ package madrileno.utils.task
 
 import cats.effect.IO
 import io.circe.Json
+import madrileno.utils.observability.Masking
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 
@@ -14,7 +15,7 @@ class JobsReportSpec extends AnyWordSpec with Matchers {
   private val config = SchedulerConfig(heartbeatInterval = 1.minute, missedHeartbeatLimit = 5, overdueAfter = 10.minutes)
 
   private val nightly  = Task.recurring("nightly-cleanup", Schedule.Cron(CronExpression.unsafeParse("0 0 1 ? * *")))(_ => IO.unit)
-  private val sendMail = Task.oneTime(TaskDescriptor[Unit]("send-mail"))(_ => IO.unit)
+  private val sendMail = Task.oneTime(TaskDescriptor[Unit]("send-mail", maskedFields = Set("body")))(_ => IO.unit)
 
   private def row(
     name: String,
@@ -42,7 +43,7 @@ class JobsReportSpec extends AnyWordSpec with Matchers {
     )
 
   private def report(rows: TaskRow*): JobsReport =
-    JobsReport(List(nightly), List(sendMail), Nil, rows.toList, config, now)
+    JobsReport(List(nightly), List(sendMail), Nil, rows.toList, config, Masking.default, now)
 
   "JobsReport" should {
     "call a registered recurring task with no row Missing" in {
@@ -100,6 +101,7 @@ class JobsReportSpec extends AnyWordSpec with Matchers {
         Nil,
         List(row("send-mail", instance = "m-1", nextExecution = now.minusSeconds(86400))),
         config.copy(overdueAfter = Duration.Inf),
+        Masking.default,
         now
       )
       lenient.overdue shouldBe empty
@@ -134,8 +136,14 @@ class JobsReportSpec extends AnyWordSpec with Matchers {
       built.failingTotal shouldBe 60
     }
 
+    "show payloads without personal data and without the fields the task masks" in {
+      val data = Json.obj("to" -> Json.arr(Json.fromString("ann@example.com")), "mailId" -> Json.fromInt(7), "body" -> Json.fromString("reset-token"))
+      val built = report(row("send-mail", instance = "m-1", data = data, consecutiveFailures = Some(1)))
+      built.failing.map(_.payload) shouldBe List("""{"to":["REDACTED"],"mailId":7,"body":"REDACTED"}""")
+    }
+
     "shorten long payloads" in {
-      val built = report(row("send-mail", instance = "m-1", data = Json.obj("body" -> Json.fromString("x" * 500)), consecutiveFailures = Some(1)))
+      val built = report(row("send-mail", instance = "m-1", data = Json.obj("note" -> Json.fromString("x" * 500)), consecutiveFailures = Some(1)))
       built.failing.head.payload.length shouldBe 118
       built.failing.head.payload should endWith("…")
     }

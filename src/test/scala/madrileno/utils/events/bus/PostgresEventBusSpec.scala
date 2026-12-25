@@ -115,23 +115,30 @@ class PostgresEventBusResilienceSpec extends AsyncWordSpec with AsyncIOSpec with
       }
     }
 
-    "skip a notification it cannot decode and keep delivering later events" in {
+    "skip a notification it cannot decode, say why, and keep delivering later events" in {
       Supervisor[IO].use { sup =>
         given Supervisor[IO] = sup
         val name             = channel("eventbus_undecodable_test")
         val identifier       = Identifier.fromValue(name).toOption.getOrElse(fail(s"bad channel $name"))
         val bus              = EventBusRuntime.postgres(transactor).topic[Sample](name, maxQueued = 64)
-        bus.subscribeAwait
-          .use { stream =>
+        LogCapture
+          .during(bus.subscribeAwait.use { stream =>
             for {
               sub <- stream.take(1).compile.lastOrError.start
               _   <- transactor.notify(identifier, "this is not json")
-              _   <- transactor.notify(identifier, """{"id":"wrong type","name":1}""")
+              _   <- transactor.notify(identifier, """{"id":7,"name":["Ann"],"email":"ann@example.com"}""")
               _   <- bus.publish(Sample(3, "after-garbage"))
               got <- sub.joinWithNever
-            } yield got shouldBe Sample(3, "after-garbage")
-          }
+            } yield got
+          })
           .timeout(testTimeout)
+          .asserting { case (got, logged) =>
+            got shouldBe Sample(3, "after-garbage")
+            logged.map(_.getFormattedMessage).filter(_.contains(name)) shouldBe List(
+              s"Failed to decode a notification on $name: invalid JSON, payload <invalid JSON, 16 chars>",
+              s"""Failed to decode a notification on $name: at .name: Got value '["Ann"]' with wrong type, expecting string, payload {"id":7,"name":["Ann"],"email":"REDACTED"}"""
+            )
+          }
       }
     }
 

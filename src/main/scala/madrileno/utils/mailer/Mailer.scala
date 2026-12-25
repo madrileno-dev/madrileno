@@ -21,8 +21,10 @@ class Mailer(
   UUIDGen[IO])
     extends LoggingSupport {
 
+  private val maskedFields = Set("to", "cc", "bcc", "replyTo", "subject", "body", "attachments", "inlineAttachments")
+
   val sendMailTask: OneTimeTask[SerializedMail] =
-    Task.oneTime(TaskDescriptor[SerializedMail]("send-mail")) { task =>
+    Task.oneTime(TaskDescriptor[SerializedMail]("send-mail", maskedFields)) { task =>
       logger.info(s"Sending email to ${task.payload.to.mkString(", ")}: ${task.payload.subject}") *>
         sender.send(task.payload)
     }

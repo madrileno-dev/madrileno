@@ -3,6 +3,7 @@ package madrileno.utils.task
 import cats.effect.{Clock, IO}
 import cats.syntax.all.*
 import madrileno.utils.http.BaseRouter
+import madrileno.utils.observability.TelemetryContext
 import org.http4s.headers.`Content-Type`
 import org.http4s.{EntityEncoder, MediaType, Response}
 import pl.iterators.stir.server.Route
@@ -12,7 +13,8 @@ class SchedulerAdminRouter(
   oneTimeTasks: List[OneTimeTask[?]],
   customTasks: List[CustomTask[?]],
   schedulerClient: SchedulerClient,
-  clock: Clock[IO])
+  clock: Clock[IO]
+)(using tc: TelemetryContext)
     extends BaseRouter {
 
   val routes: Route = get {
@@ -28,6 +30,6 @@ class SchedulerAdminRouter(
 
   private def report: IO[JobsReport] =
     (schedulerClient.listTasks, clock.realTimeInstant).mapN { (rows, now) =>
-      JobsReport(recurringTasks, oneTimeTasks, customTasks, rows, schedulerClient.config, now)
+      JobsReport(recurringTasks, oneTimeTasks, customTasks, rows, schedulerClient.config, tc.masking, now)
     }
 }

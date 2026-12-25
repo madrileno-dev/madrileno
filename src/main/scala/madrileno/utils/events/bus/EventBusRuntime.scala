@@ -79,7 +79,9 @@ object EventBusRuntime {
               .evalMap { notification =>
                 parser.parse(notification.value).flatMap(codec.decode) match {
                   case Right(event) => sink.publish1(event).void
-                  case Left(err)    => logger.warn(err)(s"Failed to decode notification on $name: ${notification.value}")
+                  case Left(err)    =>
+                    val payload = tc.masking.body(Some("application/json"), notification.value)
+                    logger.warn(s"Failed to decode a notification on $name: ${tc.masking.failure(err)}, payload $payload")
                 }
               }
               .compile
