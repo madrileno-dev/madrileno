@@ -44,8 +44,8 @@ docker build --build-arg BUILD_VERSION=$(git rev-parse --short HEAD) ...
 
 - **Base**: `azul/zulu-openjdk:21`. Production-grade JDK, regular security updates, multi-arch.
 - **Daemon user**: `noroot`. The app doesn't run as root.
-- **Layout**: native-packager's standard — a launcher script under `/opt/docker/bin/madrileno`, JAR + dependencies under `/opt/docker/lib/`, configuration via JVM flags + env vars.
-- **Entry point**: `bin/madrileno`. Launches the JVM with the project's `Main`.
+- **Layout**: native-packager's standard — a launcher script under `/opt/docker/bin/`, named after the project in lower case, JAR + dependencies under `/opt/docker/lib/`, configuration via JVM flags + env vars.
+- **Entry point**: that script. Launches the JVM with the project's `Main`.
 
 The image is *not* multi-stage; it's whatever `JavaServerAppPackaging` builds plus the two extra commands for `BUILD_VERSION`. If you want a slimmer base (Alpine, distroless), swap `dockerBaseImage`. If you want a buildkit-style multi-stage build for shrink, drop the native-packager defaults and write your own `Dockerfile` referencing the universal package output (`sbt --client "Universal/packageBin"`).
 

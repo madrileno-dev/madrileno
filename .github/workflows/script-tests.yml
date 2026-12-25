@@ -108,8 +108,9 @@ jobs:
           # test exercises the same shape real users hit.
           git -C "$DEST" remote set-url origin "https://github.com/$GITHUB_REPOSITORY.git"
           cd "$DEST"
-          ./scripts/init-project.scala wine-cellar
-          test -d src/main/scala/winecellar || { echo "renamed package dir not found"; exit 1; }
+          # Without the `clean`s in init's cleanup, a project with this name fails its lint; most don't.
+          ./scripts/init-project.scala Garage-CRM-Backend
+          test -d src/main/scala/garagecrmbackend || { echo "renamed package dir not found"; exit 1; }
           test ! -d src/main/scala/madrileno || { echo "old package dir still present"; exit 1; }
           test -f .madrileno-ref || { echo ".madrileno-ref not written"; exit 1; }
           test ! -f .github/workflows/link-check.yml || { echo "link-check workflow not deleted"; exit 1; }

@@ -15,6 +15,13 @@ class RenameSuite extends munit.FunSuite {
     assertEquals(renamed("../madrileno/target"), "../Wine-Cellar/target")
   }
 
+  test("a bucket gets the name in a form that S3 accepts") {
+    val bucket = Rename("My_Wine-Cellar", "mywinecellar")
+    assertEquals(bucket("S3_BUCKET=madrileno"), "S3_BUCKET=my-wine-cellar")
+    assertEquals(bucket("S3_BUCKET: ${S3_BUCKET:-madrileno}"), "S3_BUCKET: ${S3_BUCKET:-my-wine-cellar}")
+    assertEquals(bucket("""    bucket = "madrileno""""), """    bucket = "my-wine-cellar"""")
+  }
+
   test("source directories get the package") {
     assertEquals(renamed("src/main/scala/madrileno/<module>/"), "src/main/scala/winecellar/<module>/")
     assertEquals(renamed("src/{main,test}/scala/madrileno/user"), "src/{main,test}/scala/winecellar/user")

@@ -250,7 +250,7 @@ object InitProject {
     // When Scala 3.9.0 recompiles a few files on their own, it can write wrong positions to their
     // SemanticDB, and scalafix then rewrites the wrong imports. So `clean` makes the compile before
     // each pass, and the project's own first one, a full compile.
-    val cleanup = "scalafixAll; clean; scalafixAll; scalafmtSbt; scalafmtAll; clean"
+    val cleanup = "clean; scalafixAll; clean; scalafixAll; scalafmtSbt; scalafmtAll; clean"
     println("Cleaning up auction-leftover imports and formatting (this takes a minute on first run)...")
     val cleaned =
       try
