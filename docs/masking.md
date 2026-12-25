@@ -13,8 +13,9 @@ Logs, spans, error texts and `/admin/jobs` follow this one rule, in every enviro
 | Log lines | `user_id` on every line written after the sign-in check of a request |
 | Inbound requests and responses | method, URL, headers and body, masked; at the level in `logging.loglevel-request-response` |
 | Inbound spans | path, query and headers, masked; `app.user.id` |
-| Partner calls, logs and spans | the same as inbound requests, whatever the partner answers, and XML, HTML and other text as well; a call that gets no answer is a warning with its cause |
+| Partner calls, logs and spans | the same as inbound requests, whatever the partner answers, and XML, HTML and other text as well; a call that gets no answer is a warning with its cause. The text of sttp's errors is masked too, and the app still gets the whole answer from their `body` |
 | Task payloads, on `scheduler.execute` spans and `/admin/jobs` | the payload as JSON, without the task's `maskedFields` |
+| Outbox and event bus payloads, on the span of the delivery and of the publisher | the payload as JSON |
 | Bodies, task, outbox and event bus payloads that can't be read | the path and the reason, as in `at .amount: Int`; for a masked field, the reason without the value |
 | SQL values, in errors and on spans | every bound value; `?` for a column marked `.redacted` |
 | The line for a sent mail | the task id and a fingerprint of each address |
@@ -26,7 +27,8 @@ Logs, spans, error texts and `/admin/jobs` follow this one rule, in every enviro
 - **A field with personal data under a new name:** add the name to `Masking.personal`. It is then masked in bodies, headers, URLs, task payloads and partner calls.
 - **A field that is masked by mistake:** add its name to `Masking.shown`. `flagKey` is there because the secret names include `key`.
 - **A task payload with a field that is private only there:** `TaskDescriptor[A]("send-mail", maskedFields = Set("subject", "body"))`. These stay masked in development too, since a mail body can hold a reset link.
-- **A column:** `.redacted` on its codec, before `.opt`: `column("email", text.as[EmailAddress].redacted.opt)`. `MaskedColumnsSpec` fails when a column whose name is on the lists lacks it. A column with a name that says nothing, such as `metadata`, needs the mark as well, and no check can tell.
+- **A column:** `.redacted` on its codec, before `.opt`: `column("email", text.as[EmailAddress].redacted.opt)`. `MaskedColumnsSpec` fails when a column whose name is on the lists lacks it. A column with a name that says nothing, such as `metadata`, needs the mark as well, and no check can tell. That goes for every JSON column that can hold a secret or personal data: names inside a SQL value are not looked at. When its content helps with debugging, put it on a span through `Masking.json`, as the outbox does.
+- **A value bound by hand:** use the column, `${XTable.column.c}`, or write `${text.redacted}`.
 - **A hand-written log line:** log ids. When the line has to tell two private values apart, log a `Fingerprint`.
 
 ## Seeing personal data in development
@@ -49,7 +51,7 @@ printf %s 'ann@example.com' | openssl dgst -sha256 -hmac "$FINGERPRINT_SECRET"
 - A row that Skunk can't decode: its exception shows the first 15 characters of every column of that row, `.redacted` ones included.
 - A secret in a URL path, or in a URL that is itself a parameter (`?redirect=https%3A%2F%2F…%3Ftoken%3D…`).
 - A validation message that quotes the value it rejects. It is sent to the client and logged with the response, so say what is expected instead.
-- An exception a gateway raises for an answer it didn't expect can carry that answer in its message. Raise one with the status and your own words when the partner sends personal data.
+- An exception of your own that quotes a partner's answer in its message. Raise sttp's error as it is, or one with the status and your own words.
 - `/admin/jobs` shows a row whose task no longer exists in the code without that task's `maskedFields`; the lists still apply.
 - `MAILER_SENDER=log` prints whole mails. It is meant for `dev`.
 

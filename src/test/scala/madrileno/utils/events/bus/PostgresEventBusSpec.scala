@@ -6,7 +6,7 @@ import cats.effect.{IO, Ref, Resource}
 import cats.syntax.all.*
 import fs2.Stream
 import io.opentelemetry.api.OpenTelemetry
-import madrileno.support.{LogCapture, TestData, TestTransactor}
+import madrileno.support.{LogCapture, RecordingTracer, TestData, TestTransactor}
 import madrileno.utils.db.transactor.{DB, DBInTransaction, NoOpenSession, Transactor}
 import madrileno.utils.events.EventCodec
 import madrileno.utils.observability.{LogFields, TelemetryContext}
@@ -23,6 +23,11 @@ class PostgresEventBusSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
   private given TelemetryContext = TelemetryContext(Meter.noop[IO], Tracer.noop[IO], OpenTelemetry.noop())
 
   private final case class Sample(id: Int, name: String) derives EventCodec
+  private final case class Contact(
+    id: Int,
+    email: String,
+    phone: String)
+      derives EventCodec
 
   // Unique per-test channel names so concurrent test runs against the same Postgres can't cross-talk.
   private def channel(prefix: String): String = s"${prefix}_${TestData.randomUuid().toString.replace("-", "_")}"
@@ -45,6 +50,27 @@ class PostgresEventBusSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
             } yield got shouldBe Sample(1, "hello")
           }
           .timeout(testTimeout)
+      }
+    }
+
+    "show what was published on the span of the publisher, without personal data" in {
+      Supervisor[IO].use { sup =>
+        given Supervisor[IO] = sup
+        val name             = channel("eventbus_span_test")
+        RecordingTracer.create.flatMap { recorder =>
+          tracedTransactor(recorder.tracerProvider)
+            .use { traced =>
+              given TelemetryContext = recorder.context
+              val bus                = EventBusRuntime.postgres(traced).topic[Contact](name, maxQueued = 64)
+              recorder.context.tracer.span("request").surround(bus.publish(Contact(7, "ann@example.com", "555-0100"))) *> recorder.spans
+            }
+            .asserting { spans =>
+              val texts = spans.map(RecordingTracer.text)
+              texts.filter(text => text.contains("ann@") || text.contains("555-0100")) shouldBe empty
+              texts.filter(_.contains("""{"id":7,"email":"REDACTED","phone":"REDACTED"}""")) should have size 1
+              spans.filter(_.getName == "NOTIFY").map(RecordingTracer.stringAttribute(_, "db.query.parameter.0")) shouldBe List(Some(name))
+            }
+        }
       }
     }
 

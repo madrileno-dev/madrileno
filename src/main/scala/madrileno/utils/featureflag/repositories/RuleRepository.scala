@@ -37,7 +37,7 @@ private[repositories] object RuleRowTable extends Table[RuleRow]("feature_flag_r
   val flagId: Column[FlagId]                  = column("flag_id", uuid.as[FlagId])
   val position: Column[RulePosition]          = column("position", int4.as[RulePosition])
   val description: Column[FlagDescription]    = column("description", text.as[FlagDescription])
-  val conditions: Column[List[RuleCondition]] = column("conditions", jsonb[List[RuleCondition]])
+  val conditions: Column[List[RuleCondition]] = column("conditions", jsonb[List[RuleCondition]].redacted)
   val outcome: Column[RuleOutcome]            = column("outcome", jsonb[RuleOutcome])
   val createdAt: Column[Instant]              = column("created_at", timestamptz.asInstant)
 

@@ -69,6 +69,7 @@ class OutboxDispatcher(
           event <- outboxRepository
                      .loadEvent(eventId)
                      .valueOrF(deadLetter(eventId, consumer, "domain_event row missing", now))
+          _   <- showOnSpan(event).seal
           sub <- IO
                    .pure(subs.find(_.eventType == event.eventType))
                    .valueOrF(deadLetter(eventId, consumer, s"no subscription for ${event.eventType}", now))
@@ -89,6 +90,13 @@ class OutboxDispatcher(
           .handleErrorWith(e => logger.warn(e)(s"failed to record delivery error for $eventId/$consumer"))
           .flatMap(_ => IO.raiseError(error))
       }
+
+  private def showOnSpan(event: DomainEvent): IO[Unit] = {
+    val telemetry = summon[TelemetryContext]
+    telemetry.tracer.currentSpanOrNoop.flatMap(
+      _.addAttributes(Attribute("outbox.event_type", event.eventType), Attribute("outbox.payload", telemetry.masking.json(event.payload).noSpaces))
+    )
+  }
 
   private def messageOf(error: Throwable): String = Option(error.getMessage).getOrElse(error.getClass.getName)
 

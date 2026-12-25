@@ -10,6 +10,7 @@ import madrileno.utils.async.Memoize
 import madrileno.utils.db.transactor.Transactor
 import madrileno.utils.events.EventCodec
 import madrileno.utils.observability.{LoggingSupport, TelemetryContext}
+import org.typelevel.otel4s.Attribute
 import skunk.data.Identifier
 
 import scala.concurrent.duration.*
@@ -57,8 +58,12 @@ object EventBusRuntime {
       Topic[IO, E].flatTap(t => supervisor.supervise(tc.fields.scope(Map.empty)(listenLoop(t).foreverM)))
     }
 
-    override def publish(event: E): IO[Unit] =
-      transactor.notify(identifier, codec.encode(event).noSpaces)
+    override def publish(event: E): IO[Unit] = {
+      val payload = codec.encode(event)
+      tc.tracer.currentSpanOrNoop.flatMap(
+        _.addEvent("event_bus.publish", Attribute("channel", name), Attribute("payload", tc.masking.json(payload).noSpaces))
+      ) *> transactor.notify(identifier, payload.noSpaces)
+    }
 
     override def subscribe: Stream[IO, E] =
       Stream.eval(topic).flatMap(_.subscribe(maxQueued))

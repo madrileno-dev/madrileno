@@ -4,7 +4,8 @@ import cats.effect.IO
 import cats.effect.testing.scalatest.AsyncIOSpec
 import io.circe.Json
 import io.opentelemetry.api.OpenTelemetry
-import madrileno.support.{TestCacheRuntime, TestTransactor}
+import madrileno.support.{RecordingTracer, TestCacheRuntime, TestTransactor}
+import madrileno.utils.db.transactor.Transactor
 import madrileno.utils.events.bus.{EventBus, EventBusRuntime}
 import madrileno.utils.featureflag.domain.*
 import madrileno.utils.featureflag.repositories.{FeatureFlagAuditRepository, FeatureFlagRepository, RuleRepository, SegmentRepository}
@@ -27,7 +28,9 @@ class FeatureFlagServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matcher
 
   private val actor = Actor("spec-admin")
 
-  private def newService: FeatureFlagServiceLive = {
+  private def newService: FeatureFlagServiceLive = serviceOn(transactor)
+
+  private def serviceOn(transactor: Transactor): FeatureFlagServiceLive = {
     val ruleRepository = new RuleRepository
     new FeatureFlagServiceLive(
       new FeatureFlagRepository(ruleRepository),
@@ -65,6 +68,32 @@ class FeatureFlagServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matcher
   }
 
   "FeatureFlagServiceLive" should {
+    "keep the people a rule or a segment targets out of query spans" in {
+      val conditions = List(RuleCondition.StringEquals(AttributeName("contact"), "ann@example.com"))
+      val flag       = CreateFlagCommand(
+        FlagKey("targets-a-person"),
+        FlagDescription(""),
+        enabled = true,
+        FlagVariant.BoolVariant(false),
+        clientExposed = false,
+        List(ruleData(conditions = conditions)),
+        actor
+      )
+      for {
+        recorder <- RecordingTracer.create
+        spans    <- tracedTransactor(recorder.tracerProvider).use { traced =>
+                   val service = serviceOn(traced)
+                   service.createFlag(flag) *>
+                     service.createSegment(CreateSegmentCommand(SegmentName("one-person"), FlagDescription(""), conditions)) *>
+                     recorder.spans
+                 }
+      } yield {
+        val texts = spans.map(RecordingTracer.text)
+        texts.filter(_.contains("ann@")) shouldBe empty
+        texts.filter(_.contains("INSERT INTO")).mkString should (include("targets-a-person") and include("one-person"))
+      }
+    }
+
     "return defaultValue for an enabled boolean flag" in {
       for {
         _      <- seedFlag("phase1-bool-on")

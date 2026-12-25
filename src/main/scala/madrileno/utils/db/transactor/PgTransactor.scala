@@ -57,7 +57,7 @@ object PgTransactor {
   private val void: Codec[Unit] = Codec.simple(_ => "", _ => Right(()), Type.void)
 
   private val pgNotify: Query[(String, String), Unit] =
-    sql"SELECT pg_notify($text, $text)".query(void).withQuerySummary("NOTIFY")
+    sql"SELECT pg_notify($text, ${text.redacted})".query(void).withQuerySummary("NOTIFY")
 
   def resource(pgConfig: PgConfig)(using TracerProvider[IO], MeterProvider[IO]): Resource[IO, PgTransactor] =
     for {

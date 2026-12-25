@@ -47,4 +47,8 @@ object RecordingTracer {
 
   def stringAttribute(span: SpanData, key: String): Option[String] =
     Option(span.getAttributes.get(AttributeKey.stringKey(key)))
+
+  def text(span: SpanData): String =
+    (span.getName :: span.getAttributes.toString :: span.getEvents.asScala.toList.map(event => s"${event.getName} ${event.getAttributes}"))
+      .mkString("\n")
 }

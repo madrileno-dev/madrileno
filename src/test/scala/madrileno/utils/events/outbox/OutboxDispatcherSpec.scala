@@ -5,7 +5,7 @@ import cats.effect.{IO, Ref}
 import io.circe.Json
 import io.circe.syntax.*
 import io.opentelemetry.api.OpenTelemetry
-import madrileno.support.{TestData, TestTransactor}
+import madrileno.support.{RecordingTracer, TestData, TestTransactor}
 import madrileno.utils.events.EventCodec
 import madrileno.utils.observability.TelemetryContext
 import org.scalatest.matchers.should.Matchers
@@ -91,6 +91,27 @@ class OutboxDispatcherSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
       } yield {
         tags shouldBe List("hello")
         st shouldBe Some(DeliveryStatus.Completed)
+      }
+    }
+
+    "show the event on the span of the delivery, without personal data" in {
+      val payload = ContactEvent(TestData.randomUuid(), "ann@example.com")
+      val event   = storedEvent(DispatchEvent(payload.id, "")).copy(payload = EventCodec[ContactEvent].encode(payload))
+      RecordingTracer.create.flatMap { recorder =>
+        tracedTransactor(recorder.tracerProvider)
+          .use { traced =>
+            given TelemetryContext = recorder.context
+            val subscription       = OutboxSubscription[ContactEvent]("span-consumer")(_ => IO.pure(Reaction.Done))
+            val d                  = new OutboxDispatcher(List(subscription), outbox, delivery, traced, OutboxConfig())
+            traced.inTransaction(outbox.append(event) *> delivery.openDelivery(event.id, "span-consumer", now).void) *>
+              recorder.context.tracer.span("delivery").surround(runDelivery(d, "span-consumer", event.id)) *>
+              recorder.spans
+          }
+          .asserting { spans =>
+            spans.map(RecordingTracer.text).filter(_.contains("ann@")) shouldBe empty
+            spans.filter(_.getName == "delivery").map(RecordingTracer.stringAttribute(_, "outbox.payload")) shouldBe
+              List(Some(s"""{"id":"${payload.id}","email":"REDACTED"}"""))
+          }
       }
     }
 
