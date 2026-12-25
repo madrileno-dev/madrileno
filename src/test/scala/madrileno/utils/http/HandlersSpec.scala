@@ -2,9 +2,11 @@ package madrileno.utils.http
 
 import cats.effect.IO
 import cats.effect.unsafe.IORuntime
+import ch.qos.logback.classic.Level
 import fs2.Stream
 import io.circe.{Json, parser}
 import io.opentelemetry.api.OpenTelemetry
+import madrileno.support.LogCapture
 import madrileno.utils.db.transactor.DatabaseUnavailable
 import madrileno.utils.observability.TelemetryContext
 import org.http4s.headers.{Accept, `Content-Type`}
@@ -295,6 +297,12 @@ class HandlersSpec extends AnyFunSpec with Matchers with ScalatestRouteTest {
         field("type") shouldBe Some("rejection:static-validation-failed")
         field("detail") shouldBe Some("bad input")
       }
+    }
+
+    it("logs that IllegalArgumentException with its stack trace, so a check that fails deep in a service can be found") {
+      val (_, logged) = LogCapture.during(IO.delay(Get("/illegal") ~> probe.route ~> check(status shouldBe Status.BadRequest))).unsafeRunSync()
+      val warnings    = logged.filter(event => event.getLevel == Level.WARN && event.getLoggerName.startsWith(classOf[HandlersSpec].getName))
+      warnings.map(event => Option(event.getThrowableProxy).map(_.getMessage)) shouldBe List(Some("bad input"))
     }
 
     it("maps a request that found no free database connection to a 503") {
