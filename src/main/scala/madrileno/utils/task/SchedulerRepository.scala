@@ -5,6 +5,7 @@ import cats.syntax.all.*
 import io.circe.Json
 import madrileno.utils.db.dsl.*
 import madrileno.utils.db.transactor.{DB, DBInTransaction}
+import madrileno.utils.observability.SanitizedJson
 import skunk.circe.codec.all.*
 import skunk.codec.all.*
 import skunk.data.Completion
@@ -64,7 +65,7 @@ object TaskRow {
 object TaskRowTable extends Table[TaskRow]("scheduled_task") {
   val taskName: Column[String]                 = column("task_name", text)
   val taskInstance: Column[String]             = column("task_instance", text)
-  val taskData: Column[Json]                   = column("task_data", jsonb)
+  val taskData: Column[Json]                   = column("task_data", jsonb.redacted)
   val nextExecution: Column[Instant]           = column("next_execution", timestamptz.asInstant)
   val picked: Column[Boolean]                  = column("picked", bool)
   val pickedBy: Column[Option[String]]         = column("picked_by", text.opt)
@@ -267,7 +268,7 @@ private[task] class SchedulerRepository(
           onAbandon = onAbandon,
           traceParent = row.traceParent
         )
-      case Right(Left(failure)) => unreadableTask(row, s"at ${failure.pathToRootString.filter(_.nonEmpty).getOrElse("the top level")}")
+      case Right(Left(failure)) => unreadableTask(row, s"at ${SanitizedJson.path(failure)}")
       case Left(thrown)         => unreadableTask(row, s"since its decoder threw ${thrown.getClass.getName}")
     }
 

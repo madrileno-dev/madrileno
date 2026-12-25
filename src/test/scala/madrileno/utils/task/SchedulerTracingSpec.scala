@@ -2,10 +2,13 @@ package madrileno.utils.task
 
 import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.{Clock, IO}
+import cats.syntax.all.*
 import io.opentelemetry.sdk.trace.data.SpanData
 import madrileno.support.{RecordingTracer, TestTransactor}
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
+import skunk.*
+import skunk.implicits.*
 
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
@@ -42,6 +45,26 @@ class SchedulerTracingSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
     }
 
   "Scheduler tracing" should {
+    "keep a payload out of the error and the span of a statement the database rejects" in {
+      val task = Task.oneTime(TaskDescriptor[String]("tracing-rejected"))(_ => IO.unit)
+      for {
+        recorder <- RecordingTracer.create
+        outcome  <- tracedTransactor(recorder.tracerProvider).use { tx =>
+                     val client = Scheduler(tx, config)(using Clock[IO], recorder.context).client
+                     tx.inTransaction {
+                       summon[Session[IO]].execute(sql"SET TRANSACTION READ ONLY".command) *>
+                         client.scheduleTransactionally(task.instance("one", "reset-token"))
+                     }.attempt
+                   }
+        spans <- recorder.spans
+      } yield {
+        val message = outcome.left.map(_.getMessage).left.getOrElse(fail("expected the insert to be rejected"))
+        val events  = spans.flatMap(_.getEvents.asScala).map(_.getAttributes.toString).mkString
+        message should (include("read-only transaction") and include("tracing-rejected") and not include "reset-token")
+        events should (include("read-only transaction") and not include "reset-token")
+      }
+    }
+
     "leave idle polls out of traces while still recording the sweep" in {
       for {
         recorder <- RecordingTracer.create
@@ -103,6 +126,38 @@ class SchedulerTracingSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
         execute.getParentSpanContext.isValid shouldBe false
         links.map(_.getSpanContext.getTraceId) shouldBe List(request.getTraceId)
         links.map(_.getSpanContext.getSpanId) shouldBe List(request.getSpanId)
+      }
+    }
+
+    "sanitize the payload on the execution span unless payload capture is on, also when it can't be read" in {
+      val queued   = Task.oneTime(TaskDescriptor[Map[String, Map[String, String]]]("test-sanitized"))(_ => IO.unit)
+      val outdated = Task.oneTime(TaskDescriptor[Map[String, Map[String, Int]]]("test-sanitized"))(_ => IO.unit)
+
+      def executionOf(
+        registered: OneTimeTask[?],
+        instance: String,
+        schedulerConfig: SchedulerConfig = config
+      ): IO[SpanData] =
+        RecordingTracer.create.flatMap { recorder =>
+          tracedTransactor(recorder.tracerProvider).use { tx =>
+            val scheduler = Scheduler(tx, schedulerConfig)(using Clock[IO], recorder.context)
+            tx.inSession(scheduler.client.schedule(queued.instance(instance, Map("body" -> Map("ann@example.com" -> "reset-token"))))) *>
+              scheduler.run(oneTimeTasks = List(registered)).surround(awaitSpan(recorder, "scheduler.execute test-sanitized"))
+          }
+        }
+
+      for {
+        readable   <- executionOf(queued, "readable")
+        unreadable <- executionOf(outdated, "unreadable")
+        captured   <- List(queued, outdated).traverse(executionOf(_, "captured", config.copy(capturePayloads = true)))
+      } yield {
+        List(readable, unreadable).map(RecordingTracer.stringAttribute(_, "task.payload")) shouldBe List.fill(2)(
+          Some("""{"body":{"<key 1>":"<string 11>"}}""")
+        )
+        captured.map(RecordingTracer.stringAttribute(_, "task.payload")) shouldBe List.fill(2)(Some("""{"body":{"ann@example.com":"reset-token"}}"""))
+        unreadable.getEvents.asScala.map(_.getName) should contain("exception")
+        unreadable.getStatus.getDescription should include(".body.<key>")
+        (unreadable.getAttributes.toString + unreadable.getEvents.toString + unreadable.getStatus.toString) should (not include "reset-token" and not include "ann@example.com")
       }
     }
   }
