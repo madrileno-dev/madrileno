@@ -2,7 +2,7 @@ package madrileno.utils.task
 
 import cats.effect.{Clock, IO}
 import cats.syntax.all.*
-import io.circe.{DecodingFailure, Json}
+import io.circe.Json
 import madrileno.utils.db.dsl.*
 import madrileno.utils.db.transactor.{DB, DBInTransaction}
 import skunk.circe.codec.all.*
@@ -251,8 +251,8 @@ private[task] class SchedulerRepository(
     maxRetries: Option[Int],
     onAbandon: Option[Task[A] => DBInTransaction[Unit]]
   ): Task[?] =
-    descriptor.decoder.decodeJson(row.taskData) match {
-      case Right(value) =>
+    Either.catchNonFatal(descriptor.decoder.decodeJson(row.taskData)) match {
+      case Right(Right(value)) =>
         Task(
           taskInstance = row.taskInstance,
           descriptor = descriptor,
@@ -267,15 +267,16 @@ private[task] class SchedulerRepository(
           onAbandon = onAbandon,
           traceParent = row.traceParent
         )
-      case Left(failure) => unreadableTask(row, failure)
+      case Right(Left(failure)) => unreadableTask(row, s"at ${failure.pathToRootString.filter(_.nonEmpty).getOrElse("the top level")}")
+      case Left(thrown)         => unreadableTask(row, s"since its decoder threw ${thrown.getClass.getName}")
     }
 
-  private def unreadableTask(row: TaskRow, failure: DecodingFailure): Task[Json] =
+  private def unreadableTask(row: TaskRow, reason: String): Task[Json] =
     Task(
       taskInstance = row.taskInstance,
       descriptor = TaskDescriptor[Json](row.taskName),
       payload = row.taskData,
-      execution = _ => IO.raiseError(UnreadableTaskPayload(failure.pathToRootString.filter(_.nonEmpty).getOrElse("the top level"))),
+      execution = _ => IO.raiseError(UnreadableTaskPayload(reason)),
       version = row.version,
       priority = row.priority,
       schedule = Schedule.Once,
@@ -352,4 +353,4 @@ private[task] class SchedulerRepository(
 
 }
 
-private[task] final case class UnreadableTaskPayload(path: String) extends RuntimeException(s"payload can't be read at $path") with NoStackTrace
+private[task] final case class UnreadableTaskPayload(reason: String) extends RuntimeException(s"payload can't be read $reason") with NoStackTrace

@@ -228,6 +228,22 @@ class SchedulerRecoverySpec extends AsyncWordSpec with AsyncIOSpec with Matchers
       }
     }
 
+    "treat a payload whose decoder throws as one it can't read" in {
+      val throwing = Decoder.decodeString.map(_.toInt)
+      for {
+        executed <- Ref.of[IO, List[Int]](Nil)
+        task = Task.oneTime(TaskDescriptor[Int]("recovery-throwing-decoder")(using summon, throwing))(t => executed.update(_ :+ t.payload))
+        now <- Clock[IO].realTimeInstant
+        _   <- insertRow(rowFor(task.descriptor.taskName, "unreadable", Json.fromString("not an int"), now))
+        _   <- insertRow(rowFor(task.descriptor.taskName, "readable", Json.fromString("7"), now))
+        _   <- Scheduler(transactor, config).run(oneTimeTasks = List(task)).surround {
+               waitUntil(findRow(task.descriptor.taskName, "unreadable").map(_.exists(_.consecutiveFailures.exists(_ >= 1)))) *>
+                 waitUntil(findRow(task.descriptor.taskName, "readable").map(_.isEmpty))
+             }
+        ran <- executed.get
+      } yield ran shouldBe List(7)
+    }
+
     "keep a row whose payload it can't read past the retry limit, since onAbandon can't run without the payload" in {
       for {
         abandoned <- Ref.of[IO, Int](0)
