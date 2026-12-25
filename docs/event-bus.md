@@ -103,7 +103,7 @@ For the LISTEN backend, the runtime keeps a single Postgres LISTEN session per t
 
 ## Failure handling
 
-The Postgres backend is resilient to LISTEN-session failures. If the LISTEN connection drops, the runtime logs a warning, sleeps 1 second, and reconnects. Subscribers stay attached to the in-process `Topic`; they just see a gap of events that arrived during the outage. There is no replay — `LISTEN/NOTIFY` events are transient and not buffered.
+The Postgres backend is resilient to LISTEN-session failures. If the LISTEN connection drops, the runtime logs a warning and tries to reconnect every second. It logs again once LISTEN works. Subscribers stay attached to the in-process `Topic`; they just see a gap of events that arrived during the outage. There is no replay — `LISTEN/NOTIFY` events are transient and not buffered.
 
 If your application can't tolerate event loss across an outage, the bus is the wrong tool. Options that survive outages:
 

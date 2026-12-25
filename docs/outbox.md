@@ -112,7 +112,7 @@ UPDATE outbox_delivery SET status = 'Pending', updated_at = now()
 WHERE consumer = 'auction' AND status = 'Failed';
 ```
 
-Alert on dead-letter growth. The signal is the `outbox.deliveries` counter with `outcome="dropped"` (a handler `Drop`, including auto-dropped poison payloads) or `outcome="exhausted"` (retries ran out) — note the scheduler's `retries_exhausted` metric only sees the latter, because a `Drop` is a *successful* task execution. A `count(*)` on `Failed` rows is the queue-depth check. Every dead-letter is also warn-logged with its reason. Removing a cap (`delivery-max-retries` absent → retry forever) trades dead-letters for indefinite retry noise — pick per deployment.
+Alert on dead-letter growth. The signal is the `outbox.deliveries` counter with `outcome="dropped"` (a handler `Drop`, including auto-dropped poison payloads) or `outcome="exhausted"` (retries ran out) — note the scheduler's `retries_exhausted` metric only sees the latter, because a `Drop` is a *successful* task execution. A `count(*)` on `Failed` rows is the queue-depth check. Every dead-letter is also logged as an ERROR with its reason. Removing a cap (`delivery-max-retries` absent → retry forever) trades dead-letters for indefinite retry noise — pick per deployment.
 
 ## Recovery, deploys, multiple nodes
 

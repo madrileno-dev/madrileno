@@ -4,6 +4,7 @@ import cats.effect.std.Supervisor
 import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.{IO, Ref, Resource}
 import cats.syntax.all.*
+import ch.qos.logback.classic.Level
 import fs2.Stream
 import io.opentelemetry.api.OpenTelemetry
 import madrileno.support.{LogCapture, RecordingTracer, TestData, TestTransactor}
@@ -195,6 +196,18 @@ class PostgresEventBusResilienceSpec extends AsyncWordSpec with AsyncIOSpec with
               published should (include("event_bus.publish") and include("<hidden>") and not include "Zofia")
             }
         }
+      }
+    }
+
+    "log once when LISTEN fails and once when it works again" in {
+      Supervisor[IO].use { sup =>
+        given Supervisor[IO] = sup
+        val name             = channel("eventbus_outage_test")
+        for {
+          failures <- Ref.of[IO, Int](3)
+          bus = EventBusRuntime.postgres(new FlakyListenTransactor(transactor, failures)).topic[Sample](name, maxQueued = 64)
+          captured <- LogCapture.during(bus.subscribeAwait.use(_ => IO.unit)).timeout(testTimeout)
+        } yield captured._2.filter(_.getFormattedMessage.contains(name)).map(_.getLevel) shouldBe List(Level.WARN, Level.INFO)
       }
     }
 

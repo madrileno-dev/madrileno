@@ -9,7 +9,7 @@ import io.circe.parser
 import madrileno.utils.async.Memoize
 import madrileno.utils.db.transactor.Transactor
 import madrileno.utils.events.EventCodec
-import madrileno.utils.observability.{LoggingSupport, TelemetryContext}
+import madrileno.utils.observability.{LoggingSupport, OutageLog, TelemetryContext}
 import org.typelevel.otel4s.Attribute
 import skunk.data.Identifier
 
@@ -75,11 +75,14 @@ object EventBusRuntime {
         s <- t.subscribeAwait(maxQueued)
       } yield s
 
+    private val outage = new OutageLog
+
     private def listenLoop(sink: Topic[IO, E]): IO[Unit] =
       transactor
         .listen(identifier, maxQueued)
         .use { stream =>
-          listenerReady.get.flatMap(_.complete(()).attempt.void) *>
+          outage.recovered(logger.info(s"LISTEN on $name works again")) *>
+            listenerReady.get.flatMap(_.complete(()).attempt.void) *>
             stream
               .evalMap { notification =>
                 parser.parse(notification.value).flatMap(codec.decode) match {
@@ -94,7 +97,7 @@ object EventBusRuntime {
         }
         .handleErrorWith { t =>
           resetListenerReadyIfCompleted *>
-            logger.warn(t)(s"LISTEN on $name dropped — reconnecting after 1s") *>
+            outage.failed(t)(logger.warn(t)(s"LISTEN on $name dropped, reconnecting every second")) *>
             IO.sleep(1.second)
         }
 

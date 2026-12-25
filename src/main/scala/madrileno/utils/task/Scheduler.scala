@@ -4,7 +4,7 @@ import cats.effect.std.{Semaphore, Supervisor}
 import cats.effect.{Clock, IO, Resource}
 import cats.syntax.all.*
 import madrileno.utils.db.transactor.{DB, Transactor}
-import madrileno.utils.observability.{LoggingSupport, TelemetryContext}
+import madrileno.utils.observability.{LoggingSupport, OutageLog, TelemetryContext}
 import org.typelevel.otel4s.Attribute
 import org.typelevel.otel4s.metrics.{Counter, Meter, UpDownCounter}
 import org.typelevel.otel4s.trace.StatusCode
@@ -90,7 +90,7 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
           repository.updateHeartbeat(task)
         }
         .handleErrorWith { e =>
-          logger.error(e)(s"Heartbeat failed for ${task.taskId}")
+          logger.warn(e)(s"Heartbeat failed for ${task.taskId}")
         }
 
     (IO.sleep(heartbeatInterval) *> oneBeat).foreverM
@@ -177,12 +177,12 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
                   logger.warn(s"$taskId: remove affected 0 rows (version mismatch, likely recovered by dead execution handler); skipping onAbandon")
               }
             }
-            .handleErrorWith(e => logger.error(e)(s"$taskId: abandon failed, leaving task in place for retry"))
+            .handleErrorWith(e => logger.warn(e)(s"$taskId: abandon failed, leaving task in place for retry"))
       } else {
         Clock[IO].realTimeInstant.flatMap { now =>
           val backoffMs = math.min((retryBaseDelay.toMillis * math.pow(retryBackoffRate, previous.toDouble)).toLong, retryMaxDelay.toMillis)
           val retryAt   = now.plusMillis(backoffMs)
-          logger.error(error)(s"$taskId failed (attempt $failures), retrying at $retryAt") *>
+          logger.warn(error)(s"$taskId failed (attempt $failures), retrying at $retryAt") *>
             withVersionCheck(taskId, "markFailure")(repository.markFailure(task, retryAt, failures))
         }
       }
@@ -226,14 +226,14 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
             case Right(result) =>
               onSuccess(repository, task, result, meters)
                 .handleErrorWith { e =>
-                  logger.error(e)(s"Failed to complete $taskId after success")
+                  logger.warn(e)(s"Failed to complete $taskId after success, it will run again")
                 }
             case Left(e) =>
               span.recordException(e) *>
                 span.setStatus(StatusCode.Error, e.getMessage) *>
                 onFailure(repository, task, e, meters)
                   .handleErrorWith { completionError =>
-                    logger.error(completionError)(s"Failed to record failure for $taskId")
+                    logger.warn(completionError)(s"Failed to record failure for $taskId, it will run again")
                   }
           }
         }
@@ -302,7 +302,7 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
       .empty[String]
       .iterateForeverM { alreadyReported =>
         sweep(alreadyReported)
-          .handleErrorWith(e => logger.error(e)("Error during the scheduler sweep").as(alreadyReported)) <* IO.sleep(detectionInterval)
+          .handleErrorWith(e => logger.warn(e)("Error during the scheduler sweep").as(alreadyReported)) <* IO.sleep(detectionInterval)
       }
       .background
   }
@@ -321,6 +321,7 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
     sup: Supervisor[IO],
     meters: SchedulerMeters
   ) = {
+    val outage = new OutageLog
     (for {
       reserved <- reservePermits(sem, concurrency)
       _        <- if (reserved == 0) {
@@ -328,8 +329,9 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
            } else {
              summon[TelemetryContext].tracer
                .noopScope(transactor.inSession(repository.pickAndMark(reserved)))
+               .flatTap(_ => outage.recovered(logger.info("The scheduler is picking tasks again")))
                .recoverWith { case t =>
-                 logger.error(t)("Error while picking tasks").as(Nil)
+                 outage.failed(t)(logger.warn(t)(s"Error while picking tasks, trying again every $pollingInterval")).as(Nil)
                }
                .flatMap { tasks =>
                  val used   = tasks.size
