@@ -218,7 +218,7 @@ trait MyModule extends RecurringTaskProvider with OneTimeTaskProvider {
 - **Transient task failure.** Caught, logged, scheduled for retry with backoff. After the task's `maxRetries` (falling back to the global `max-retries`, if configured), the row is removed and its `onAbandon` hook runs in the same transaction; without a cap, retries continue indefinitely.
 - **Multiple scheduler instances.** `SELECT … FOR UPDATE SKIP LOCKED` ensures only one instance picks any given row. Heartbeat `(scheduler_name, ...)` lets the dead-execution loop tell "alive elsewhere" from "actually dead".
 - **A row whose task isn't registered here.** An instance picks only rows of tasks it knows. The others wait for an instance that has the task, such as the new version during a rolling deploy, or this one once a task left out by mistake is wired in. The scheduler logs a warning the first time it sees each such task name due, and the report lists the rows as orphaned. Once a row has been due for longer than `delete-unresolved-after` (`SCHEDULER_DELETE_UNRESOLVED_AFTER`), it is deleted with an error log.
-- **A payload that can't be read.** It counts as a failed run: the row keeps its payload and is retried with backoff, so it runs once a version that can read it is deployed. Retry caps don't apply to it, since `onAbandon` needs the payload.
+- **A payload that can't be read.** It counts as a failed run: the row keeps its payload and is retried with backoff, so it runs once a version that can read it is deployed. No retry cap removes it while it can't be read, since `onAbandon` needs the payload. The failures still count, though: once the payload can be read, a task already at its cap is abandoned at its first real failure.
 
 ## Failure modes you have to handle yourself
 
