@@ -1,15 +1,17 @@
 package madrileno.utils.http
 
 import cats.effect.IO
+import cats.syntax.all.*
 import com.comcast.ip4s.{Cidr, IpAddress}
-import madrileno.utils.observability.TelemetryContext
+import madrileno.utils.observability.{LoggingSupport, TelemetryContext}
 import org.http4s.{Header, Request, Status}
 import org.typelevel.ci.CIString
+import org.typelevel.otel4s.Attribute
 import pl.iterators.stir.server.{Directive, Directive0}
 
 import scala.concurrent.duration.FiniteDuration
 
-trait RateLimitDirectives { self: BaseRouter =>
+trait RateLimitDirectives extends LoggingSupport { self: BaseRouter =>
   protected def rateLimiterRuntime: RateLimiterRuntime
 
   private def rateLimiter: RateLimiter              = rateLimiterRuntime.rateLimiter
@@ -38,7 +40,7 @@ trait RateLimitDirectives { self: BaseRouter =>
       .flatMap(IpAddress.fromString)
 
   def byHeader(name: String): Request[IO] => String =
-    req => req.headers.get(CIString(name)).map(_.head.value).getOrElse("unknown")
+    req => req.headers.get(CIString(name)).fold("unknown")(values => s"$name: ${values.head.value}")
 
   def rateLimited(
     name: String,
@@ -48,14 +50,28 @@ trait RateLimitDirectives { self: BaseRouter =>
   )(using TelemetryContext
   ): Directive0 = Directive { inner =>
     extractRequest { req =>
-      val key = s"$name:${by(req)}"
-      onSuccess(rateLimiter.increment(key, within)) { count =>
-        if (count > to)
-          respondWithHeader(Header.Raw(CIString("Retry-After"), within.toSeconds.toString)) {
-            complete(error(Status.TooManyRequests, "rate-limited", s"Too many requests; retry after ${within.toSeconds}s"))
-          }
-        else inner(())
+      val caller = by(req)
+      onSuccess(rateLimiter.increment(s"$name:$caller", within).flatTap(count => rejected(name, caller, to, within, count).whenA(count > to))) {
+        count =>
+          if (count > to)
+            respondWithHeader(Header.Raw(CIString("Retry-After"), within.toSeconds.toString)) {
+              complete(error(Status.TooManyRequests, "rate-limited", s"Too many requests; retry after ${within.toSeconds}s"))
+            }
+          else inner(())
       }
     }
   }
+
+  private def rejected(
+    name: String,
+    caller: String,
+    to: Long,
+    within: FiniteDuration,
+    count: Long
+  )(using tc: TelemetryContext
+  ): IO[Unit] =
+    tc.meter.counter[Long]("rate_limit.rejected").create.flatMap(_.inc(Attribute("limiter", name))) *>
+      logger
+        .info(s"Rate limit $name: ${tc.masking.body(None, caller)} made more than $to requests in $within, answering 429")
+        .whenA(count == to + 1)
 }
