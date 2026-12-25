@@ -28,8 +28,7 @@ final case class PgConfig(
   readTimeout: Duration = Duration.Inf,
   acquireTimeout: Duration = 5.seconds,
   statementTimeout: Duration = 30.seconds,
-  idleInTransactionTimeout: Duration = 1.minute,
-  telemetry: PgTelemetryConfig = PgTelemetryConfig()) {
+  idleInTransactionTimeout: Duration = 1.minute) {
   def connectionParameters: Map[String, String] = {
     val timeouts = List("statement_timeout" -> statementTimeout, "idle_in_transaction_session_timeout" -> idleInTransactionTimeout).collect {
       case (name, timeout: FiniteDuration) => name -> timeout.toMillis.toString

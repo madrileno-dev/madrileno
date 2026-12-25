@@ -162,6 +162,22 @@ class RepositoryDslSpec extends AsyncWordSpec with AsyncIOSpec with Matchers wit
       }
     }
 
+    "keep the value of a redacted column redacted, patterns included" in {
+      val email      = Column("email", "dsl_probe", text.redacted.opt)
+      val predicates = List(
+        p.equal("ann"),
+        p.in(List("ann")),
+        p.like("ann%"),
+        p.like("ann%", caseSensitive = false),
+        p.notLike("ann%"),
+        p.notLike("ann%", caseSensitive = false),
+        p.similarTo("ann%"),
+        p.notSimilarTo("ann%")
+      )
+      IO(predicates.map(_.toAppliedFragment(email)).flatMap(f => f.fragment.encoder.encode(f.argument).flatten.map(_.toString)))
+        .asserting(_ shouldBe List.fill(predicates.size)("?"))
+    }
+
     "match on nullness and booleans" in seeded {
       for {
         isNull    <- names(ProbeFilter(note = p.isNull))

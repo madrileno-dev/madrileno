@@ -17,6 +17,7 @@ import sttp.client4.{Request, Response, UriContext, basicRequest}
 
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets.UTF_8
+import java.util.concurrent.atomic.AtomicReference
 import scala.jdk.CollectionConverters.*
 
 class OutboundLogSpec extends AsyncWordSpec with AsyncIOSpec with Matchers {
@@ -42,7 +43,7 @@ class OutboundLogSpec extends AsyncWordSpec with AsyncIOSpec with Matchers {
   ): Resource[IO, (Int, IO[Option[String]])] =
     Resource
       .make(IO.blocking {
-        val traceparent = new java.util.concurrent.atomic.AtomicReference[Option[String]](None)
+        val traceparent = new AtomicReference[Option[String]](None)
         val server      = HttpServer.create(new InetSocketAddress("localhost", 0), 0)
         server.createContext(
           "/",

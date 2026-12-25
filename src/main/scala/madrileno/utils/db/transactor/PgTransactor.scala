@@ -116,6 +116,6 @@ object PgTransactor {
       .withParseCacheSize(pgConfig.parseCache)
       .withReadTimeout(pgConfig.readTimeout)
       .withRedactionStrategy(RedactionStrategy.OptIn)
-      .withTelemetryConfig(PgTelemetry.config(pgConfig.telemetry))
+      .withTelemetryConfig(PgTelemetry.config)
       .withSocketOptions(Session.DefaultSocketOptions)
 }
