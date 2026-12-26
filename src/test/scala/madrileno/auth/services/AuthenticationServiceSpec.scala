@@ -3,14 +3,11 @@ package madrileno.auth.services
 import cats.effect.std.{SecureRandom, UUIDGen}
 import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.{Clock, IO}
-import ch.qos.logback.classic.LoggerContext
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import io.opentelemetry.api.OpenTelemetry
 import madrileno.auth.domain.*
 import madrileno.auth.repositories.*
 import madrileno.auth.services.JwtService.given
-import madrileno.support.{FakeAuthVerifier, TestData, TestGivens, TestMailpit, TestTransactor}
+import madrileno.support.{FakeAuthVerifier, LogCapture, TestData, TestGivens, TestMailpit, TestTransactor}
 import madrileno.user.domain.*
 import madrileno.user.repositories.UserRepository
 import madrileno.utils.mailer.*
@@ -18,7 +15,6 @@ import madrileno.utils.observability.TelemetryContext
 import madrileno.utils.task.*
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
-import org.slf4j.{Logger, LoggerFactory}
 import org.typelevel.otel4s.metrics.Meter
 import org.typelevel.otel4s.trace.Tracer
 import skunk.Session
@@ -28,7 +24,6 @@ import skunk.implicits.*
 import java.net.URI
 import java.time.Duration
 import scala.concurrent.duration.*
-import scala.jdk.CollectionConverters.*
 
 class AuthenticationServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with TestTransactor with TestMailpit {
 
@@ -570,26 +565,12 @@ class AuthenticationServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matc
     case other                                      => fail(s"Expected tokens, got $other")
   }
 
-  private def capturingLogs[A](io: IO[A]): IO[(A, List[String])] = {
-    val attach = IO {
-      LoggerFactory.getILoggerFactory match {
-        case context: LoggerContext =>
-          val root     = context.getLogger(Logger.ROOT_LOGGER_NAME)
-          val appender = new ListAppender[ILoggingEvent]
-          appender.start()
-          root.addAppender(appender)
-          (root, appender)
-        case other => fail(s"expected logback, found ${other.getClass.getName}")
+  private def capturingLogs[A](io: IO[A]): IO[(A, List[String])] =
+    LogCapture.during(io).map { case (result, logged) =>
+      val lines = logged.map { event =>
+        val cause = Option(event.getThrowableProxy).map(proxy => s" ${proxy.getClassName}: ${proxy.getMessage}").getOrElse("")
+        s"${event.getFormattedMessage}$cause"
       }
+      (result, lines)
     }
-    attach.bracket { case (_, appender) =>
-      io.map { result =>
-        val lines = appender.synchronized(appender.list.asScala.toList).map { event =>
-          val cause = Option(event.getThrowableProxy).map(proxy => s" ${proxy.getClassName}: ${proxy.getMessage}").getOrElse("")
-          s"${event.getFormattedMessage}$cause"
-        }
-        (result, lines)
-      }
-    } { case (root, appender) => IO { root.detachAppender(appender); appender.stop() } }
-  }
 }

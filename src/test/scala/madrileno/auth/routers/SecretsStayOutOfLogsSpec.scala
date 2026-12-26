@@ -2,12 +2,9 @@ package madrileno.auth.routers
 
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
-import ch.qos.logback.classic.LoggerContext
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import madrileno.auth.domain.FirebaseJwt
 import madrileno.auth.routers.dto.{AuthWithFirebaseRequest, AuthWithRefreshTokenRequest, AuthenticatedResponse}
-import madrileno.support.TestApplicationLoader
+import madrileno.support.{LogCapture, TestApplicationLoader}
 import madrileno.utils.json.JsonProtocol.*
 import org.http4s.headers.{Authorization, `Content-Type`}
 import org.http4s.server.websocket.WebSocketBuilder2
@@ -15,10 +12,7 @@ import org.http4s.{AuthScheme, Credentials, EntityEncoder, HttpRoutes, MediaType
 import org.scalatest.Assertion
 import org.scalatest.funspec.AnyFunSpec
 import org.scalatest.matchers.should.Matchers
-import org.slf4j.{Logger, LoggerFactory}
 import pl.iterators.stir.server.ToHttpRoutes
-
-import scala.jdk.CollectionConverters.*
 
 class SecretsStayOutOfLogsSpec extends AnyFunSpec with Matchers with TestApplicationLoader {
 
@@ -133,19 +127,5 @@ class SecretsStayOutOfLogsSpec extends AnyFunSpec with Matchers with TestApplica
   }
 
   private def capturingLogs[A](body: => A): (A, List[String]) =
-    LoggerFactory.getILoggerFactory match {
-      case context: LoggerContext =>
-        val root     = context.getLogger(Logger.ROOT_LOGGER_NAME)
-        val appender = new ListAppender[ILoggingEvent]
-        appender.start()
-        root.addAppender(appender)
-        try {
-          val result = body
-          (result, appender.synchronized(appender.list.asScala.toList).map(_.getFormattedMessage))
-        } finally {
-          root.detachAppender(appender)
-          appender.stop()
-        }
-      case other => fail(s"expected logback, found ${other.getClass.getName}")
-    }
+    LogCapture.during(IO.blocking(body)).map { case (result, logged) => (result, logged.map(_.getFormattedMessage)) }.unsafeRunSync()
 }
