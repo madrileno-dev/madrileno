@@ -88,8 +88,13 @@ class DiskObjectStore(root: FsPath, maxFetchBytes: Long) extends ObjectStore {
           .recover { case _: NoSuchFileException => None }
     }
 
-  private def pathFor(key: StorageKey): FsPath     = root / key.render
-  private def metaPathFor(key: StorageKey): FsPath = root / s"${key.render}.meta"
+  private def pathFor(key: StorageKey): FsPath     = filePath(key, "data")
+  private def metaPathFor(key: StorageKey): FsPath = filePath(key, "meta")
+
+  private def filePath(key: StorageKey, extension: String): FsPath = {
+    val segments = key.render.split("/", -1)
+    segments.init.foldLeft(root)((directory, segment) => directory / s"$segment.dir") / s"${segments.last}.$extension"
+  }
 
   private def readContentType(key: StorageKey): IO[Option[`Content-Type`]] = {
     val path = metaPathFor(key)
