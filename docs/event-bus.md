@@ -71,7 +71,7 @@ The topic name is the Postgres `LISTEN` / `NOTIFY` channel under the Postgres ba
 ```scala
 private def publish(event: AuctionEvent): IO[Unit] =
   eventBus.publish(event).attempt.flatMap {
-    case Left(t)  => logger.warn(t)(s"Failed to publish $event")
+    case Left(t)  => logger.warn(t)(s"Failed to publish ${event.productPrefix} for auction ${event.auctionId}")
     case Right(_) => IO.unit
   }
 ```

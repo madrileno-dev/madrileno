@@ -178,7 +178,6 @@ scheduler {
   max-retries             = ${?…}     # optional: drop the task after N consecutive failures
   overdue-after           = 5m        # a row due longer than this is Overdue in /admin/jobs.json; Inf turns it off
   delete-unresolved-after = 14d       # a row due longer than this is deleted if its task isn't registered
-  capture-payloads        = false     # full instead of sanitized payloads on execution spans; for dev only
 }
 ```
 
@@ -268,4 +267,4 @@ For end-to-end task execution in tests, call `task.execution(task)` directly on 
 
 - [database.md](database.md) — the `DB` / `DBInTransaction` distinction shows up in `schedule` / `scheduleTransactionally`.
 - [error-handling.md](error-handling.md) — how to make tasks idempotent and what to log on transient failures.
-- [observability.md](observability.md) — every task execution is wrapped in an OpenTelemetry span with `task.name`, `task.instance` and `task.payload`, sanitized unless `capture-payloads` is on.
+- [observability.md](observability.md) — every task execution is wrapped in an OpenTelemetry span with `task.name`, `task.instance` and `task.payload`; the descriptor's `maskedFields` keep private fields off it.

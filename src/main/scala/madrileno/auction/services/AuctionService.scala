@@ -42,7 +42,7 @@ class AuctionService(
   private val bidderRefSecret: String = "madrileno-demo-bidder-ref-key"
 
   private def publish(event: AuctionEvent): IO[Unit] =
-    eventBus.publish(event).handleErrorWith(t => logger.warn(t)(s"Failed to publish $event"))
+    eventBus.publish(event).handleErrorWith(t => logger.warn(t)(s"Failed to publish ${event.productPrefix} for auction ${event.auctionId}"))
 
   def createAuction(command: CreateAuctionCommand): IO[CreateAuctionResult] = {
     transactor

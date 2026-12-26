@@ -133,9 +133,7 @@ class VivinoGatewayLive(
                 errorHandler = (e: Throwable, details: RetryDetails) =>
                   if (isTransient(e))
                     logger
-                      .debug(
-                        s"Vivino lookup transient failure (attempt ${details.retriesSoFar + 1}) for $wineName ${vintage.map(_.unwrap)}: ${e.getClass.getSimpleName}"
-                      )
+                      .debug(s"Vivino lookup transient failure (attempt ${details.retriesSoFar + 1}): ${e.getClass.getSimpleName}")
                       .as(HandlerDecision.Continue)
                   else
                     IO.pure(HandlerDecision.Stop)
@@ -145,9 +143,9 @@ class VivinoGatewayLive(
           .flatTap(result => cache.put((wineName, vintage), result))
           .handleErrorWith {
             case _: CircuitBreaker.RejectedExecution =>
-              logger.debug(s"Vivino circuit breaker open, fast-failing $wineName ${vintage.map(_.unwrap)}").as(None)
+              logger.debug("Vivino circuit breaker open, fast-failing").as(None)
             case t =>
-              logger.warn(t)(s"Vivino lookup failed for $wineName ${vintage.map(_.unwrap)}").as(None)
+              logger.warn(t)("Vivino lookup failed").as(None)
           }
     }
 

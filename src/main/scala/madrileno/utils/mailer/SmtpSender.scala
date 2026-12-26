@@ -5,14 +5,30 @@ import jakarta.activation.DataHandler
 import jakarta.mail.*
 import jakarta.mail.internet.*
 import jakarta.mail.util.ByteArrayDataSource
+import madrileno.utils.observability.Masking
 
 import java.util.Properties
 
+final class MailNotSent(reason: String) extends RuntimeException(reason)
+
 class SmtpSender(config: MailerConfig) extends MailSender {
-  override def send(mail: SerializedMail): IO[Unit] = IO.blocking {
-    val session = createSession()
-    val message = buildMessage(mail, session)
-    Transport.send(message)
+  override def send(mail: SerializedMail): IO[Unit] = IO
+    .blocking {
+      val session = createSession()
+      val message = buildMessage(mail, session)
+      Transport.send(message)
+    }
+    .adaptError { case error: MessagingException => withoutAddresses(error) }
+
+  private def withoutAddresses(error: MessagingException): MailNotSent = {
+    val causes = LazyList.unfold(Option[Throwable](error))(_.map(cause => (cause, Option(cause.getCause)))).take(10)
+    val masked = new MailNotSent(
+      causes
+        .map(cause => s"${cause.getClass.getSimpleName}: ${Masking.default.text(Option(cause.getMessage).getOrElse("").trim)}")
+        .mkString(", caused by ")
+    )
+    masked.setStackTrace(error.getStackTrace)
+    masked
   }
 
   private def createSession(): Session = {

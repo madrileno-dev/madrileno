@@ -5,7 +5,7 @@ import cats.syntax.all.*
 import io.circe.Json
 import madrileno.utils.db.dsl.*
 import madrileno.utils.db.transactor.{DB, DBInTransaction}
-import madrileno.utils.observability.SanitizedJson
+import madrileno.utils.observability.Masking
 import skunk.circe.codec.all.*
 import skunk.codec.all.*
 import skunk.data.Completion
@@ -126,7 +126,8 @@ private[task] class SchedulerRepository(
   schedulerName: String,
   startTasks: List[Task[?]],
   oneTimeTasks: List[OneTimeTask[?]],
-  customTasks: List[CustomTask[?]]
+  customTasks: List[CustomTask[?]],
+  masking: Masking
 )(using clock: Clock[IO])
     extends ClientSchedulerRepository {
   private val reconstructByName: Map[String, TaskRow => Task[?]] =
@@ -268,14 +269,18 @@ private[task] class SchedulerRepository(
           onAbandon = onAbandon,
           traceParent = row.traceParent
         )
-      case Right(Left(failure)) => unreadableTask(row, s"at ${SanitizedJson.path(failure)}")
-      case Left(thrown)         => unreadableTask(row, s"since its decoder threw ${thrown.getClass.getName}")
+      case Right(Left(failure)) => unreadableTask(row, descriptor, masking.failure(failure, descriptor.maskedFields))
+      case Left(thrown)         => unreadableTask(row, descriptor, s"since its decoder threw ${thrown.getClass.getName}")
     }
 
-  private def unreadableTask(row: TaskRow, reason: String): Task[Json] =
+  private def unreadableTask(
+    row: TaskRow,
+    descriptor: TaskDescriptor[?],
+    reason: String
+  ): Task[Json] =
     Task(
       taskInstance = row.taskInstance,
-      descriptor = TaskDescriptor[Json](row.taskName),
+      descriptor = TaskDescriptor[Json](row.taskName, descriptor.maskedFields),
       payload = row.taskData,
       execution = _ => IO.raiseError(UnreadableTaskPayload(reason)),
       version = row.version,

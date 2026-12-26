@@ -45,10 +45,10 @@ private[repositories] object UserRow {
 
 private[repositories] object UserRowTable extends Table[UserRow]("\"user\"") with IdTable[UserRow, UserId] with SoftDeleteTable {
   override val id: Column[UserId]                 = column("id", uuid.as[UserId])
-  val fullName: Column[Option[FullName]]          = column("full_name", text.as[FullName].opt)
-  val emailAddress: Column[Option[EmailAddress]]  = column("email", text.as[EmailAddress].opt)
+  val fullName: Column[Option[FullName]]          = column("full_name", text.as[FullName].redacted.opt)
+  val emailAddress: Column[Option[EmailAddress]]  = column("email", text.as[EmailAddress].redacted.opt)
   val emailVerified: Column[Boolean]              = column("email_verified", bool)
-  val avatarUrl: Column[Option[URI]]              = column("avatar_url", text.asConvertedTo[URI].opt)
+  val avatarUrl: Column[Option[URI]]              = column("avatar_url", text.asConvertedTo[URI].redacted.opt)
   val createdAt: Column[Instant]                  = column("created_at", timestamptz.asInstant)
   val updatedAt: Column[Instant]                  = column("updated_at", timestamptz.asInstant)
   override val deletedAt: Column[Option[Instant]] = column("deleted_at", timestamptz.asInstant.opt)

@@ -142,11 +142,13 @@ If both `at` and `in` are provided, `at` wins.
 
 ```scala
 val sendMailTask: OneTimeTask[SerializedMail] =
-  Task.oneTime(TaskDescriptor[SerializedMail]("send-mail")) { task =>
-    logger.info(s"Sending email to ${task.payload.to.mkString(", ")}: ${task.payload.subject}") *>
+  Task.oneTime(TaskDescriptor[SerializedMail]("send-mail", maskedFields)) { task =>
+    logger.info(s"Sending ${task.taskInstance} to ${recipients(task.payload)}") *>
       sender.send(task.payload)
   }
 ```
+
+`maskedFields` keeps the recipients, the subject, the body and the attachments off spans and `/admin/jobs`, since a mail can hold a reset link. `recipients` renders each address as a fingerprint; [masking.md](masking.md#finding-a-persons-mails) shows how to find the mails of one address.
 
 Failures bubble up to the scheduler, which retries with exponential backoff. After `max-retries` (configurable, no cap by default) the row is dropped with an error log. See [scheduler.md](scheduler.md).
 

@@ -155,7 +155,7 @@ final case class StorageConfig(maxFetchBytes: Long, objectStorage: S3Config) der
 | `pg`             | `Main`                               | Postgres connection pool params                                   |
 | `scheduler`      | `Main`                               | Polling, retry backoff, heartbeat                                 |
 | `mailer`         | `ApplicationLoader`                  | SMTP host/port/credentials/from                                   |
-| `logging`        | `ApplicationLoader`                  | Outbound HTTP request/response log level                          |
+| `logging`        | `Main`, `ApplicationLoader`          | Request/response log level, what logs and traces show ([masking.md](masking.md)) |
 | `firebase`       | `AuthModule`                         | Firebase project id (`FIREBASE_PROJECT_ID`); Firebase auth is on when set |
 | `oidc`           | `AuthModule`                         | OIDC providers — HOCON map `oidc.providers.<name>` and/or env single slot (`OIDC_PROVIDER_NAME` / `OIDC_ISSUER` / `OIDC_AUDIENCE` / `OIDC_JWKS_URI`) |
 | `jwt`            | `AuthModule`                         | Signing secret + token TTL                                        |

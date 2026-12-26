@@ -58,6 +58,7 @@ Many examples come from the auction demo. `init-project.scala` removes it from y
 
 - [`configuration.md`](configuration.md) — pureconfig + HOCON + `.env`; the override pyramid.
 - [`observability.md`](observability.md) — OpenTelemetry traces / metrics / logs; trace-ids in error responses.
+- [`masking.md`](masking.md) — what logs, spans and admin pages show, and how secrets and personal data stay out.
 - [`deployment.md`](deployment.md) — sbt-native-packager Docker image; the env-var contract; migrations as a separate step.
 
 ## Clients

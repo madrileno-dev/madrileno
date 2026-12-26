@@ -8,4 +8,6 @@ import org.typelevel.otel4s.trace.Tracer
 final case class TelemetryContext(
   meter: Meter[IO],
   tracer: Tracer[IO],
-  underlying: OpenTelemetry)
+  underlying: OpenTelemetry,
+  masking: Masking = Masking.default,
+  fields: LogFields = LogFields.none)

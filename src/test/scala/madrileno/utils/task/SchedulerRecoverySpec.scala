@@ -3,16 +3,14 @@ package madrileno.utils.task
 import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.{Clock, IO, Ref, Resource}
 import cats.syntax.all.*
+import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.spi.{ILoggingEvent, ThrowableProxyUtil}
-import ch.qos.logback.classic.{Level, LoggerContext}
-import ch.qos.logback.core.read.ListAppender
 import io.circe.{Decoder, Encoder, Json}
 import io.opentelemetry.api.OpenTelemetry
-import madrileno.support.TestTransactor
+import madrileno.support.{LogCapture, TestTransactor}
 import madrileno.utils.observability.TelemetryContext
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
-import org.slf4j.LoggerFactory
 import org.typelevel.otel4s.metrics.Meter
 import org.typelevel.otel4s.trace.Tracer
 import skunk.*
@@ -20,7 +18,6 @@ import skunk.implicits.*
 
 import java.time.Instant
 import scala.concurrent.duration.*
-import scala.jdk.CollectionConverters.*
 
 class SchedulerRecoverySpec extends AsyncWordSpec with AsyncIOSpec with Matchers with TestTransactor {
 
@@ -84,26 +81,12 @@ class SchedulerRecoverySpec extends AsyncWordSpec with AsyncIOSpec with Matchers
   private def findRow(taskName: String, instance: String): IO[Option[TaskRow]] =
     Scheduler(transactor, config).client.listTasks.map(_.find(row => row.taskName == taskName && row.taskInstance == instance))
 
-  private val schedulerLog: Resource[IO, ListAppender[ILoggingEvent]] =
-    Resource
-      .make(IO {
-        LoggerFactory.getILoggerFactory match {
-          case context: LoggerContext =>
-            val logger   = context.getLogger(classOf[Scheduler])
-            val appender = new ListAppender[ILoggingEvent]
-            appender.start()
-            logger.addAppender(appender)
-            (logger, appender)
-          case other => fail(s"expected logback, found ${other.getClass.getName}")
-        }
-      }) { case (logger, appender) => IO { logger.detachAppender(appender); appender.stop() } }
-      .map(_._2)
+  private val schedulerLog: Resource[IO, IO[List[ILoggingEvent]]] =
+    LogCapture.recording.map(_.map(_.filter(_.getLoggerName == classOf[Scheduler].getName)))
 
-  private def awaitLoggedFailures(appender: ListAppender[ILoggingEvent], taskName: String): IO[List[String]] = {
-    val failures = IO(
-      appender
-        .synchronized(appender.list.asScala.toList)
-        .filter(_.getFormattedMessage.contains(taskName))
+  private def awaitLoggedFailures(logged: IO[List[ILoggingEvent]], taskName: String): IO[List[String]] = {
+    val failures = logged.map(
+      _.filter(_.getFormattedMessage.contains(taskName))
         .flatMap(event => Option(event.getThrowableProxy).map(thrown => s"${event.getFormattedMessage}: ${ThrowableProxyUtil.asString(thrown)}"))
     )
     waitUntil(failures.map(_.nonEmpty)) *> failures
@@ -174,21 +157,14 @@ class SchedulerRecoverySpec extends AsyncWordSpec with AsyncIOSpec with Matchers
     }
 
     "warn about each unknown task name once" in {
-      def warnings(appender: ListAppender[ILoggingEvent]): IO[List[String]] =
-        IO(
-          appender
-            .synchronized(appender.list.asScala.toList)
-            .filter(_.getLevel == Level.WARN)
-            .map(_.getFormattedMessage)
-            .filter(_.contains("recovery-warned"))
-        )
-      schedulerLog.use { appender =>
+      schedulerLog.use { events =>
+        val warnings = events.map(_.filter(_.getLevel == Level.WARN).map(_.getFormattedMessage).filter(_.contains("recovery-warned")))
         for {
           now    <- Clock[IO].realTimeInstant
           _      <- insertRow(rowFor("recovery-warned", "one", Json.obj(), now))
           _      <- insertRow(rowFor("recovery-warned", "two", Json.obj(), now))
           logged <- Scheduler(transactor, config).run().surround {
-                      waitUntil(warnings(appender).map(_.nonEmpty)) *> IO.sleep(config.heartbeatInterval.toMillis.millis * 6) *> warnings(appender)
+                      waitUntil(warnings.map(_.nonEmpty)) *> IO.sleep(config.heartbeatInterval.toMillis.millis * 6) *> warnings
                     }
         } yield logged should have size 1
       }
@@ -217,16 +193,16 @@ class SchedulerRecoverySpec extends AsyncWordSpec with AsyncIOSpec with Matchers
 
     "log where a payload can't be read, but not what it holds" in {
       val task = Task.oneTime(TaskDescriptor[Map[String, Map[String, Int]]]("recovery-secret"))(_ => IO.unit)
-      schedulerLog.use { appender =>
+      schedulerLog.use { events =>
         for {
           now <- Clock[IO].realTimeInstant
           _   <-
             insertRow(rowFor(task.descriptor.taskName, "one", Json.obj("body" -> Json.obj("ann@example.com" -> Json.fromString("reset-token"))), now))
           logged <- Scheduler(transactor, config).run(oneTimeTasks = List(task)).surround {
-                      awaitLoggedFailures(appender, task.descriptor.taskName)
+                      awaitLoggedFailures(events, task.descriptor.taskName)
                     }
         } yield {
-          logged.head should include(".body.<key>")
+          logged.head should include("at .body.REDACTED: Int")
           logged.mkString should (not include "reset-token" and not include "ann@example.com")
         }
       }
@@ -251,12 +227,12 @@ class SchedulerRecoverySpec extends AsyncWordSpec with AsyncIOSpec with Matchers
     "log what a decoder threw, but not the value it threw on" in {
       val throwing = Decoder.decodeString.map(_.toInt)
       val task     = Task.oneTime(TaskDescriptor[Int]("recovery-throwing-secret")(using summon, throwing))(_ => IO.unit)
-      schedulerLog.use { appender =>
+      schedulerLog.use { events =>
         for {
           now    <- Clock[IO].realTimeInstant
           _      <- insertRow(rowFor(task.descriptor.taskName, "one", Json.fromString("reset-token"), now))
           logged <- Scheduler(transactor, config).run(oneTimeTasks = List(task)).surround {
-                      awaitLoggedFailures(appender, task.descriptor.taskName)
+                      awaitLoggedFailures(events, task.descriptor.taskName)
                     }
         } yield {
           logged.head should include("java.lang.NumberFormatException")
@@ -309,8 +285,8 @@ class SchedulerRecoverySpec extends AsyncWordSpec with AsyncIOSpec with Matchers
         failed = findRow("recovery-renamed-field", "queued").map(_.exists(_.consecutiveFailures.exists(_ >= 1)))
         now <- Clock[IO].realTimeInstant
         _   <- insertRow(rowFor("recovery-renamed-field", "queued", Json.obj("oldName" -> Json.fromInt(5)), now))
-        _   <- Scheduler(transactor, config).run(oneTimeTasks = List(taskReading(strict))).surround(waitUntil(failed))
-        _   <- Scheduler(transactor, config).run(oneTimeTasks = List(taskReading(tolerant))).surround(waitUntil(executed.get.map(_.contains(5))))
+        _ <- Scheduler(transactor, config.copy(retryBaseDelay = 2.seconds)).run(oneTimeTasks = List(taskReading(strict))).surround(waitUntil(failed))
+        _ <- Scheduler(transactor, config).run(oneTimeTasks = List(taskReading(tolerant))).surround(waitUntil(executed.get.map(_.contains(5))))
       } yield succeed
     }
 

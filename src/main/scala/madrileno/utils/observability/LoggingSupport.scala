@@ -6,12 +6,15 @@ import org.typelevel.log4cats.slf4j.Slf4jLogger
 
 trait LoggingSupport {
   protected def traceFields(using tc: TelemetryContext): IO[Map[String, String]] =
-    tc.tracer.currentSpanOrNoop.map { span =>
+    for {
+      span   <- tc.tracer.currentSpanOrNoop
+      fields <- tc.fields.current
+    } yield {
       val spanContext = span.context
       if (spanContext.isValid)
-        Map("trace_id" -> spanContext.traceIdHex, "span_id" -> spanContext.spanIdHex, "trace_flags" -> spanContext.traceFlags.toHex)
+        fields ++ Map("trace_id" -> spanContext.traceIdHex, "span_id" -> spanContext.spanIdHex, "trace_flags" -> spanContext.traceFlags.toHex)
       else
-        Map.empty
+        fields
     }
 
   def logger(using tc: TelemetryContext): SelfAwareStructuredLogger[IO] = new SelfAwareStructuredLogger[IO] {
@@ -69,6 +72,16 @@ trait LoggingSupport {
       traceFields.flatMap(traceCtx => withNewCtx(ctx ++ traceCtx))
 
     private def propagateNewContext(withNewCtx: Map[String, String] => IO[Unit]): IO[Unit] = propagateContext(Map.empty)(withNewCtx)
+  }
+
+  protected def isLogged(level: Int): Boolean = level >= 1 && level <= 4
+
+  protected def logAt(level: Int, ctx: Map[String, String])(message: => String)(using TelemetryContext): IO[Unit] = level match {
+    case 4 => logger.debug(ctx)(message)
+    case 3 => logger.info(ctx)(message)
+    case 2 => logger.warn(ctx)(message)
+    case 1 => logger.error(ctx)(message)
+    case _ => IO.unit
   }
 
   def loggerWithoutTracing: SelfAwareStructuredLogger[IO] = _logger

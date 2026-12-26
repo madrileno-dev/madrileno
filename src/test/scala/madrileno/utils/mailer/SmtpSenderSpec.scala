@@ -1,9 +1,15 @@
 package madrileno.utils.mailer
 
 import cats.effect.testing.scalatest.AsyncIOSpec
+import cats.effect.{IO, Resource}
 import madrileno.support.TestMailpit
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
+
+import java.io.{PrintWriter, StringWriter}
+import java.net.ServerSocket
+import scala.io.Source
+import scala.util.Using
 
 class SmtpSenderSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with TestMailpit {
 
@@ -114,5 +120,43 @@ class SmtpSenderSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with T
         messages should have size 1
       }
     }
+
+    "say why a mail was not sent without showing its addresses" in {
+      def errorOf(to: String, port: Int): IO[String] =
+        SmtpSender(MailerConfig(host = "localhost", port = port, fromAddress = "test@example.com", tls = false))
+          .send(SerializedMail(to = List(to), subject = "Refused", body = SerializedMailBody.Text("Hello")))
+          .attempt
+          .map(_.fold(error => { val text = new StringWriter; error.printStackTrace(new PrintWriter(text)); text.toString }, _ => "sent"))
+
+      for {
+        refused <- refusingServer.use(errorOf("ann@example.com", _))
+        invalid <- errorOf("Ann Lee", mailpitSmtpPort)
+      } yield {
+        refused should (include("550 5.1.1 <REDACTED> User unknown") and include("SmtpSender") and not include "ann@example.com")
+        invalid should (include("AddressException") and not include "Ann Lee")
+      }
+    }
+  }
+
+  private def refusingServer: Resource[IO, Int] = {
+    def answer(command: String): String = command.take(4).toUpperCase match {
+      case "RCPT" => s"550 5.1.1 ${command.dropWhile(_ != '<')} User unknown"
+      case "QUIT" => "221 bye"
+      case _      => "250 ok"
+    }
+    def serve(server: ServerSocket): IO[Unit] = IO.blocking {
+      Using.resource(server.accept()) { connection =>
+        val out = new PrintWriter(connection.getOutputStream, true)
+        out.print("220 ready\r\n")
+        out.flush()
+        Source.fromInputStream(connection.getInputStream).getLines().foreach { command =>
+          out.print(s"${answer(command)}\r\n")
+          out.flush()
+        }
+      }
+    }
+    Resource
+      .fromAutoCloseable(IO.blocking(new ServerSocket(0)))
+      .flatMap(server => serve(server).attempt.cancelable(IO.blocking(server.close())).background.map(_ => server.getLocalPort))
   }
 }

@@ -285,7 +285,7 @@ To back out a migration of your own that isn't merged yet, change it and run `./
 
 ## Connection pool and timeouts
 
-`PgConfig` is loaded from the `pg.*` config block. Defaults: pool size 10, no SSL, default skunk caches (1024 each). Override per-environment via env vars (`PG_HOST`, `PG_PORT`, `PG_PASSWORD`, `PG_POOL_SIZE`, …). `pg.telemetry.capture-parameters` controls whether query spans carry bound parameter values — see [observability.md](observability.md#postgres-query-telemetry).
+`PgConfig` is loaded from the `pg.*` config block. Defaults: pool size 10, no SSL, default skunk caches (1024 each). Override per-environment via env vars (`PG_HOST`, `PG_PORT`, `PG_PASSWORD`, `PG_POOL_SIZE`, …). Query spans carry the bound values, except for columns marked `.redacted` — see [masking.md](masking.md).
 
 Three limits keep a slow or saturated database from piling up requests that wait forever:
 

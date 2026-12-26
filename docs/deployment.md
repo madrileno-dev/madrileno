@@ -55,8 +55,9 @@ The container needs environment variables for every `${?VAR}` substitution in `a
 
 - **App identity** — `APP_ENVIRONMENT=prod`, `APP_VERSION=<git sha>`.
 - **HTTP** — `INTERFACE`, `PORT`, `BASE_URL`, `MAX_REQUEST_SIZE`. Bind to `0.0.0.0` inside the container; expose the port via your load balancer, reverse proxy or orchestrator.
-- **Postgres** — `PG_HOST`, `PG_PORT`, `PG_DATABASE`, `PG_USER`, `PG_PASSWORD`. Self-hosted or managed (RDS, Cloud SQL, …) — the app only needs a connection. `PG_POOL_SIZE` (default 10) sizes the connection pool; keep instances × pool size under the server's `max_connections`. `PG_ACQUIRE_TIMEOUT`, `PG_STATEMENT_TIMEOUT` and `PG_IDLE_IN_TRANSACTION_TIMEOUT` bound how long a request can wait on the database ([database.md](database.md#connection-pool-and-timeouts)). Leave `PG_TELEMETRY_CAPTURE_PARAMETERS` and `SCHEDULER_CAPTURE_PAYLOADS` unset: they put bound query parameters and full task payloads on spans and are dev-only knobs ([observability.md](observability.md#postgres-query-telemetry)).
+- **Postgres** — `PG_HOST`, `PG_PORT`, `PG_DATABASE`, `PG_USER`, `PG_PASSWORD`. Self-hosted or managed (RDS, Cloud SQL, …) — the app only needs a connection. `PG_POOL_SIZE` (default 10) sizes the connection pool; keep instances × pool size under the server's `max_connections`. `PG_ACQUIRE_TIMEOUT`, `PG_STATEMENT_TIMEOUT` and `PG_IDLE_IN_TRANSACTION_TIMEOUT` bound how long a request can wait on the database ([database.md](database.md#connection-pool-and-timeouts)).
 - **OpenTelemetry** — `OTEL_*` per [observability.md](observability.md). Point at your real OTLP receiver.
+- **Logging** — `LOG_LEVEL` (default `DEBUG`) and `LOGLEVEL_REQUEST_RESPONSE` (default 4, `DEBUG`). With both unset, production logs carry every request, response and partner call with its body, secrets and personal data masked ([masking.md](masking.md)). `LOG_LEVEL=INFO` drops them; `LOGLEVEL_REQUEST_RESPONSE=3` next to it keeps them and drops the other debug lines. Leave `LOG_SHOW_PERSONAL_DATA` unset: it is a dev setting that shows names and emails. `LOG_SHOW_CONTENTS=false` leaves bodies, payloads and SQL values out of logs and traces. Decide with [Logs and traces hold users' data](#logs-and-traces-hold-users-data).
 - **Mailer** — `MAILER_HOST`, `MAILER_PORT`, `MAILER_USERNAME`, `MAILER_PASSWORD`, `MAILER_FROM_ADDRESS`, `MAILER_TLS=true`. SES, SendGrid, internal SMTP relay — anything that speaks SMTP. Leave `MAILER_SENDER` unset: its default is `smtp`, and `log` (the dev value) would drop every mail into the log.
 - **Auth** — `JWT_SECRET` (real secret; inject from your secrets manager, never bake into the image). `FIREBASE_PROJECT_ID` if you use Firebase login — that's just the project id (not a secret); ID-token verification fetches Google's public certs. Leave it unset to disable Firebase auth.
 - **Object storage** — `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`. Point at real S3 or any S3-compatible store. Leave `OBJECT_STORAGE` unset: its default is `s3`; `disk` (the dev value) writes to the container's filesystem.
@@ -169,6 +170,16 @@ readinessProbe:
 Readiness checks only Postgres. Mail goes out through the scheduler and retries, so an SMTP outage delays mail without stopping requests; it is no reason to take the instance out of rotation. Because every instance shares the database, a database that is down takes them all out of rotation at once: clients then get the load balancer's error instead of the app's 503, which is the same outage either way.
 
 `/admin/health-check` is the deeper check for people: Postgres plus an SMTP connect (reported `Disabled` when `MAILER_SENDER=log`), with latencies and error messages. It sits behind the admin Basic Auth with the rest of `/admin/*`; don't point probes at it.
+
+## Logs and traces hold users' data
+
+Logs and traces show what happened in full: bodies, payloads and SQL values, without secrets and listed personal fields. What remains, such as user ids, IP addresses and free text, is still personal data. Treat both stores like a copy of the production database:
+
+- **Access.** Only people who may read the production database may read the logs and traces. `/admin/*` shows task payloads, so the same goes for `ADMIN_PASSWORD`.
+- **Retention.** Set one in your log and trace store, and keep it to days or weeks. Metrics hold no such data and can stay for longer.
+- **Deleted accounts.** Deleting an account doesn't touch the lines already written about that person. They go when the retention time is up, so say so in your privacy policy.
+- **An outside vendor.** A hosted log or trace store processes your users' data on your behalf. Check its data processing agreement and the region it stores data in.
+- **Data that must not be logged**, such as health records: set `LOG_SHOW_CONTENTS=false`, and read [what it covers and what it doesn't](masking.md#leaving-contents-out).
 
 ## What this template doesn't ship
 

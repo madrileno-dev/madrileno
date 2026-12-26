@@ -35,7 +35,7 @@ private[repositories] object SegmentRowTable extends Table[SegmentRow]("feature_
   override val id: Column[SegmentId]          = column("id", uuid.as[SegmentId])
   val name: Column[SegmentName]               = column("name", text.as[SegmentName])
   val description: Column[FlagDescription]    = column("description", text.as[FlagDescription])
-  val conditions: Column[List[RuleCondition]] = column("conditions", jsonb[List[RuleCondition]])
+  val conditions: Column[List[RuleCondition]] = column("conditions", jsonb[List[RuleCondition]].redacted)
   val createdAt: Column[Instant]              = column("created_at", timestamptz.asInstant)
   val updatedAt: Column[Instant]              = column("updated_at", timestamptz.asInstant)
 

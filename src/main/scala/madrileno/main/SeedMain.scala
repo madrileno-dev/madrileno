@@ -8,6 +8,7 @@ import madrileno.user.domain.*
 import madrileno.user.repositories.UserRepository
 import madrileno.utils.config.AppConfig
 import madrileno.utils.db.transactor.{DBInTransaction, PgConfig, PgTransactor, Transactor}
+import madrileno.utils.observability.Masking
 import org.typelevel.otel4s.metrics.MeterProvider
 import org.typelevel.otel4s.trace.TracerProvider
 import pureconfig.ConfigSource
@@ -27,7 +28,7 @@ object SeedMain extends IOApp.Simple {
       appConfig <- IO.delay(config.at("app").loadOrThrow[AppConfig])
       pgConfig  <- IO.delay(config.at("pg").loadOrThrow[PgConfig])
       _         <- IO(StartupSecurityCheck.requireDev(appConfig.environment, "SeedMain", "run"))
-      _         <- PgTransactor.resource(pgConfig).use { transactor =>
+      _         <- PgTransactor.resource(pgConfig, Masking.default.sqlValues).use { transactor =>
              seed(transactor, new UserRepository, new UserAuthRepository)
            }
     } yield ()

@@ -51,7 +51,7 @@ class ProviderAccumulationSpec extends AnyFunSpec with Matchers {
   }
 
   private def dummySubscription(consumer: String): OutboxSubscription =
-    OutboxSubscription(consumer, s"evt-$consumer", (_, _) => IO.pure(Reaction.Drop("test")))
+    OutboxSubscription(consumer, s"evt-$consumer", (_, _) => Right(IO.pure(Reaction.Drop("test"))))
 
   private trait SubscribingModuleA extends OutboxSubscriptionProvider {
     override abstract def outboxSubscriptions: List[OutboxSubscription] = super.outboxSubscriptions :+ dummySubscription("a")
