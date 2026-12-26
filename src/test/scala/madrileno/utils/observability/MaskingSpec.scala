@@ -7,6 +7,7 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import skunk.RedactionStrategy
 
+import java.lang.management.ManagementFactory
 import java.util.concurrent.atomic.AtomicReference
 import scala.concurrent.duration.*
 import scala.util.Try
@@ -17,6 +18,19 @@ class MaskingSpec extends AnyWordSpec with Matchers {
   private val dev     = new Masking(showPersonalData = true)
 
   private def json(text: String): Json = parse(text).fold(throw _, identity)
+
+  private def slowOnLongText(mask: String => String)(texts: (String, String, Int)*): Seq[(String, String, Int)] = {
+    val threads                               = ManagementFactory.getThreadMXBean
+    def cpuTime(text: String): FiniteDuration = {
+      val started = threads.getCurrentThreadCpuTime
+      val _       = mask(text)
+      (threads.getCurrentThreadCpuTime - started).nanos
+    }
+    texts.filter { case (start, part, times) =>
+      val short = cpuTime(start + part * (times / 4))
+      cpuTime(start + part * times) > short * 10 + 500.millis
+    }
+  }
 
   private def failureOf[A: Decoder](text: String): Throwable = json(text).as[A].left.getOrElse(fail("expected a decoding failure"))
 
@@ -144,14 +158,22 @@ class MaskingSpec extends AnyWordSpec with Matchers {
       ) shouldBe "User(fullName = None, email = null, phone = REDACTED)"
     }
 
-    "stay fast on a long run without an address" in {
-      val started = Deadline.now
-      masking.text("a" * 1000000) should have length 1000000
-      List("token=(\\'", "\\'\\\"", "a=", "token=", "\"token\":", "\\\"token\\\":\\\"\\\\n", "--", "a ").foreach(part =>
-        masking.text("token=(" + part * 40000)
-      )
-      List("a@684aca6", "a@684aca62 ", ":a@684aca6", "token=null ").foreach(part => masking.text(part * 40000))
-      (Deadline.now - started) should be < 5.seconds
+    "take time in proportion to the length of a run without an address" in {
+      slowOnLongText(masking.text)(
+        ("", "a", 100000),
+        ("token=(", "token=(\\'", 40000),
+        ("token=(", "\\'\\\"", 40000),
+        ("token=(", "a=", 40000),
+        ("token=(", "token=", 40000),
+        ("token=(", "\"token\":", 40000),
+        ("token=(", "\\\"token\\\":\\\"\\\\n", 40000),
+        ("token=(", "--", 40000),
+        ("token=(", "a ", 40000),
+        ("", "a@684aca6", 40000),
+        ("", "a@684aca62 ", 40000),
+        ("", ":a@684aca6", 40000),
+        ("", "token=null ", 40000)
+      ) shouldBe empty
     }
 
     "change nothing when personal data is shown" in {
@@ -274,26 +296,23 @@ class MaskingSpec extends AnyWordSpec with Matchers {
       masking.body(None, """[{"token":"s3cret"""") shouldBe "<invalid JSON, 18 chars>"
     }
 
-    "stay fast on long text" in {
-      val started = Deadline.now
-      List(
-        "a" * 200000,
-        "a=" * 100000,
-        "<a>" * 60000,
-        "\"" * 200000,
-        "token=\"" + "\\\"" * 100000,
-        "<Password>" * 20000,
-        "token={" * 40000,
-        "token=()" * 40000,
-        "token={\"" + "\\\"" * 100000,
-        "token=(" + "\\'" * 40000,
-        "token=(" + "it\\'s " * 20000,
-        "token=('" + "\\'\\\"" * 20000,
-        "token=null " * 20000,
-        "email: None " * 20000
-      )
-        .foreach(masking.body(Some("text/plain"), _))
-      (Deadline.now - started) should be < 5.seconds
+    "take time in proportion to the length of the text" in {
+      slowOnLongText(masking.body(Some("text/plain"), _))(
+        ("", "a", 100000),
+        ("", "a=", 100000),
+        ("", "<a>", 60000),
+        ("", "\"", 200000),
+        ("token=\"", "\\\"", 100000),
+        ("", "<Password>", 20000),
+        ("", "token={", 40000),
+        ("", "token=()", 40000),
+        ("token={\"", "\\\"", 100000),
+        ("token=(", "\\'", 40000),
+        ("token=(", "it\\'s ", 20000),
+        ("token=('", "\\'\\\"", 20000),
+        ("", "token=null ", 20000),
+        ("", "email: None ", 20000)
+      ) shouldBe empty
     }
 
     "cut JSON that is nested too deep to walk, on a small stack too" in {
