@@ -1,21 +1,17 @@
 package madrileno.utils.task
 
 import cats.effect.testing.scalatest.AsyncIOSpec
-import cats.effect.{IO, Ref, Resource}
+import cats.effect.{IO, Ref}
 import ch.qos.logback.classic.Level
-import fs2.Stream
 import io.circe.{Decoder, Encoder}
 import io.opentelemetry.api.OpenTelemetry
-import madrileno.support.{LogCapture, TestTransactor}
-import madrileno.utils.db.transactor.{DB, DBInTransaction, NoOpenSession, Transactor}
+import madrileno.support.{LogCapture, SwitchedTransactor, TestTransactor}
 import madrileno.utils.observability.TelemetryContext
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
 import org.typelevel.otel4s.metrics.Meter
 import org.typelevel.otel4s.trace.Tracer
-import skunk.data.{Identifier, Notification}
 
-import java.net.ConnectException
 import scala.concurrent.duration.*
 
 class SchedulerLogSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with TestTransactor {
@@ -25,18 +21,6 @@ class SchedulerLogSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with
   private val config = SchedulerConfig(pollingInterval = 100.millis, retryBaseDelay = 100.millis)
 
   private final case class Runs(count: Int)
-
-  private final class SwitchedTransactor(
-    delegate: Transactor,
-    down: Ref[IO, Boolean],
-    refused: Ref[IO, Int])
-      extends Transactor {
-    override def inTransaction[A](f: DBInTransaction[A])(using NoOpenSession): IO[A] = delegate.inTransaction(f)
-    override def inSession[A](f: DB[A])(using NoOpenSession): IO[A]                  =
-      down.get.flatMap(if (_) refused.update(_ + 1) *> IO.raiseError(new ConnectException("Connection refused")) else delegate.inSession(f))
-    override def notify(channel: Identifier, payload: String): IO[Unit]                                      = delegate.notify(channel, payload)
-    override def listen(channel: Identifier, maxQueued: Int): Resource[IO, Stream[IO, Notification[String]]] = delegate.listen(channel, maxQueued)
-  }
 
   private def waitUntil(condition: IO[Boolean]): IO[Unit] =
     condition.flatMap(if (_) IO.unit else IO.sleep(50.millis) *> waitUntil(condition)).timeout(8.seconds)

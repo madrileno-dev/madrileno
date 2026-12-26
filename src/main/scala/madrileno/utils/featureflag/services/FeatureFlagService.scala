@@ -375,6 +375,14 @@ class FeatureFlagServiceLive(
         .flatMap(isNew => logger.warn(s"$problem, so callers get their default; not logged again until the flag changes").whenA(isNew))
         .as(EvaluationDetail(default, EvaluationReason.Error, Some(code), Some(problem)))
 
+  private val evaluationOutages: Ref[IO, Map[FlagKey, OutageLog]] = Ref.unsafe(Map.empty)
+
+  private def evaluationOutage(key: FlagKey): IO[OutageLog] =
+    evaluationOutages.modify { outages =>
+      val outage = outages.getOrElse(key, new OutageLog)
+      (outages + (key -> outage), outage)
+    }
+
   private def evalDetail[T](
     key: FlagKey,
     default: T,
@@ -395,8 +403,10 @@ class FeatureFlagServiceLive(
             }
           }
       }
+      .flatTap(_ => evaluationOutages.get.flatMap(_.get(key).traverse_(_.recovered(logger.info(s"feature-flag eval works again for $key")))))
       .handleErrorWith(t =>
-        (countFallback(key, EvaluationErrorCode.General) *> logger.warn(t)(s"feature-flag eval failed for $key, using default"))
+        (countFallback(key, EvaluationErrorCode.General) *>
+          evaluationOutage(key).flatMap(_.failed(t)(logFailure(t)(s"feature-flag eval failed for $key, using default"))))
           .as(EvaluationDetail(default, EvaluationReason.Error, Some(EvaluationErrorCode.General), Option(t.getClass.getSimpleName)))
       )
 
