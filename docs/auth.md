@@ -51,11 +51,15 @@ External identity is verified once; from then on the app trusts its own short-li
 
 | File                              | What it does                                                                                                  |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `ExternalAuthVerifier`            | The trait. One method: `verifyToken(token: String): IO[Either[Throwable, VerifiedExternalToken]]`.            |
+| `ExternalAuthVerifier`            | The trait. One method: `verifyToken(token: ExternalAuthToken): IO[Either[Throwable, VerifiedExternalToken]]`. `Left` means the token is bad; a raised error means it could not be checked. |
 | `AuthVerifiers`                   | `Map[Provider, ExternalAuthVerifier]`. Built in `AuthModule` from config; `authenticateWithProvider` dispatches through it. |
-| `Rs256TokenVerifier`              | Shared RS256-JWT core. Verifies signature via a `kid → RSAPublicKey` resolver, then `iss` / `aud` / `exp` / `nbf` with 30 s leeway. |
-| `FirebaseService`                 | Wraps `Rs256TokenVerifier` for Firebase: issuer derived from `FIREBASE_PROJECT_ID`, keys fetched via `FirebaseKeyProvider` (Google's x509 endpoint). Enabled when the project id is set. |
-| `JwksProvider` + `OidcDiscovery`  | Used by the generic OIDC path: fetch a JWKS (cached, key-rotation-aware) and discover `jwks_uri` from `<issuer>/.well-known/openid-configuration` if not configured. |
+| `Rs256TokenVerifier`              | Shared RS256-JWT core. Verifies the signature with the key `SigningKeyGateway` finds for the token's `kid`, then `iss` / `aud` / `exp` / `nbf` with 30 s leeway. |
+| `FirebaseService`                 | Wraps `Rs256TokenVerifier` for Firebase: issuer derived from `FIREBASE_PROJECT_ID`, keys come from `FirebaseSigningKeyGateway`. Enabled when the project id is set. |
+| `OidcAuthVerifier`                | Builds an `Rs256TokenVerifier` for one configured OIDC provider. |
+| `SigningKeyGateway`               | The trait in `gateways/`. One method: `keyFor(keyId: String): IO[Option[RSAPublicKey]]`. `None` means the provider has no such key; a raised error means the keys could not be fetched. |
+| `FirebaseSigningKeyGateway`       | Google's x509 certificates for Firebase, cached for the `max-age` Google returns. |
+| `OidcSigningKeyGateway`           | An OIDC provider's JWKS, cached for an hour. Discovers `jwks_uri` from `<issuer>/.well-known/openid-configuration` if it's not configured. |
+| `SigningKeyEndpoint`              | The HTTP call behind both gateways: 3 s per attempt, and up to two more attempts after a timeout, a connection error or a 5xx. |
 | `DevAuthVerifier`                 | Treats an email-shaped token as a verified identity; reached via `POST /v1/auth/dev`. Registered only when `dev-auth.enabled = true` (`DEV_AUTH_ENABLED`); the route is always wired but returns 404 `unknown-provider` when the verifier isn't registered. |
 | `JwtService`                      | Encodes / decodes the app's own JWT (`InternalJwt`). HS256 (`com.auth0:java-jwt`). Signs an `AuthContext`.    |
 | `AuthenticationService`           | `authenticateWithProvider(provider, cmd)`: verify external → upsert `User` + `UserAuth` → mint internal JWT + refresh token. |
@@ -104,7 +108,9 @@ def authedRoutes(authContext: AuthContext): Route = {
 
 2. **Client `POST /v1/auth/firebase`** with the Firebase JWT. The route extracts the user-agent and IP, then calls `AuthenticationService.authenticateWithProvider(Provider.Firebase, …)`.
 
-3. **Server verifies the Firebase JWT** through `ExternalAuthVerifier.verifyToken`. `FirebaseService` validates the RS256 signature against Google's published certificates (fetched once, cached per the `Cache-Control: max-age` Google returns — usually 6 h), checks `iss` / `aud` / `exp`, and returns a `VerifiedExternalToken` carrying the Firebase user-id, email, name, and photo URL.
+3. **Server verifies the Firebase JWT** through `ExternalAuthVerifier.verifyToken`. `FirebaseService` validates the RS256 signature against Google's published certificates (fetched once, cached per the `Cache-Control: max-age` Google returns — usually 6 h), checks `iss` / `aud` / `exp`, and returns a `VerifiedExternalToken` carrying the Firebase user-id, email, name, and photo URL. A name, email or photo URL the app can't use is left out rather than failing the login; the claims are stored as they came in `user_auth.metadata`.
+
+   A bad token is a 401 `invalid-token`. When Google's certificates can't be fetched, nobody knows whether the token is good, so the answer is a 503 `provider-unreachable`, which a client can retry, and the log has the cause as an ERROR. The generic OIDC path answers the same way.
 
 4. **Server upserts the User and UserAuth.** `User` is the application's user record; `UserAuth` records the link to a Firebase identity. First-time logins create both; returning users update them with whatever Firebase reported (e.g. updated avatar).
 
@@ -238,7 +244,7 @@ None of these are deep changes; they're just not pre-built.
 
 `FakeAuthVerifier` returns a fixed `VerifiedExternalToken` for any input *except* its `invalidTokenValue` (default `"invalid-token"`), which it rejects — that's what lets a route spec assert the 401 path without setting up real signature verification. `TestApplicationLoader` wires it under both `Provider.Firebase` and `Provider("test-oidc")`, so route specs can `POST /v1/auth/firebase` or `POST /v1/auth/oidc/test-oidc` with any other string and get a predictable user back.
 
-`Rs256TokenVerifierSpec` covers the RS256 verification core directly — an in-test RSA keypair signs tokens via `java-jwt`, and the verifier is exercised with a manual key resolver (happy path, wrong issuer / audience, foreign signing key, expired token, key-resolver failure on unknown kid, missing `iat` / `exp`, etc.).
+`Rs256TokenVerifierSpec` covers the RS256 verification core directly — an in-test RSA keypair signs tokens via `java-jwt`, and the verifier is exercised with a manual key resolver (happy path, wrong issuer / audience, foreign signing key, expired token, an unknown `kid`, a key lookup that fails, missing `iat` / `exp`, etc.).
 
 `TestData.authContext()` builds an `AuthContext` for service-level tests that don't go through the auth flow at all.
 

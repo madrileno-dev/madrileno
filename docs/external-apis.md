@@ -114,6 +114,8 @@ Why two types instead of one?
 
 This matches the rest of the codebase: traits exist where production needs a swap point — `ExternalAuthVerifier` + `FirebaseService`, `Transactor` + `PgTransactor`, `ObjectStore` + `S3ObjectStore`. Plain classes (services, routers, repositories) skip the trait when nothing's substituting them.
 
+**Several implementations of one trait** are named after the service each one wraps, without `Live`. `SigningKeyGateway` in `auth` answers which key has a given id, and `FirebaseSigningKeyGateway` and `OidcSigningKeyGateway` implement it. `AuthModule` builds one per configured sign-in provider.
+
 ## Caching
 
 `CacheRuntime.expiring[K, V](expireAfterWrite, maxSize)` returns an in-memory cache (Scaffeine / Caffeine under the hood). Wrap the gateway call with cache-then-fetch. For idempotent reads — like rating lookups — this is usually all you need. See [cache.md](cache.md) for cache mechanics, including how to swap to a Redis-backed runtime.
@@ -251,6 +253,8 @@ Add retry+CB when:
 - The call is on a user-facing critical path (auth verification, payment, primary content).
 - The dep has documented downtime windows or you've observed sustained outages.
 - Traffic is high enough that a degraded dep would receive thousands of doomed retries.
+
+`SigningKeyGateway` is an exception: it's on the sign-in path, with a timeout and retries but no breaker. Its keys are cached, so calls are rare, and an open breaker would keep refusing sign-ins for a while after the provider is back. When the keys can't be fetched it raises, and the login answers 503.
 
 ## Configuration
 

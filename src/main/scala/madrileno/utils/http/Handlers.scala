@@ -60,15 +60,17 @@ trait Handlers extends LoggingSupport with BaseRouter {
   def exceptionHandler(loggingDirective: Directive0)(using tc: TelemetryContext): ExceptionHandler =
     ExceptionHandler {
       case e: IllegalArgumentException =>
-        handlerComplete(
-          BadRequest,
-          "rejection:static-validation-failed",
-          "Validation failed",
-          Some(e.getMessage),
-          Headers.empty,
-          (),
-          loggingDirective
-        )
+        onSuccess(logger.warn(e)("A check failed while handling the request, answering 400")) {
+          handlerComplete(
+            BadRequest,
+            "rejection:static-validation-failed",
+            "Validation failed",
+            Some(e.getMessage),
+            Headers.empty,
+            (),
+            loggingDirective
+          )
+        }
       case e @ DatabaseUnavailable() =>
         serverError(
           e,
