@@ -15,7 +15,7 @@ final class Masking(showPersonalData: Boolean) {
     LogRedaction.default.withNames(hides).withBodyRedactor(BodyRedactor.eval(body => IO(completeJson(body)), prefixSafe = true))
 
   def hides(name: String): Boolean =
-    !isShown(name) && (SensitiveNames.default(name) || (!showPersonalData && personalNames(name)))
+    !isShown(name) && (secretNames(name) || (!showPersonalData && personalNames(name)))
 
   def text(value: String): String = {
     val named = namedValues.maskedInMessage(value)
@@ -131,6 +131,8 @@ object Masking {
 
   val default: Masking = new Masking(showPersonalData = false)
 
+  val secret: Set[String] = SensitiveNames.words ++ Set("pin", "recovery code", "backup code", "card number", "connection string")
+
   val personal: Set[String] = Set(
     "email",
     "phone",
@@ -195,8 +197,6 @@ object Masking {
     "x idempotency key"
   )
 
-  def isPersonal(name: String): Boolean = !isShown(name) && personalNames(name)
-
   private[observability] val Mask = BodyRedactor.Mask
 
   private val MaxDepth = 256
@@ -206,6 +206,7 @@ object Masking {
   private val brokenJson = """\s*(?:\{|\[\s*[\[{"])""".r.pattern
 
   private val shownNames: Set[String]          = shown.map(normalized)
+  private val secretNames: String => Boolean   = SensitiveNames.matching(secret)
   private val personalNames: String => Boolean = SensitiveNames.matching(personal, suffixes = Set.empty)
 
   private val emailAddress = {

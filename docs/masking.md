@@ -4,7 +4,7 @@
 
 Logs, spans, error texts and `/admin/jobs` follow this one rule, in every environment. When something goes wrong in production, the data that explains it is already there: ids, amounts, bodies, SQL values, task payloads.
 
-- **Secrets** (passwords, tokens, keys) are masked wherever they are named, whatever the settings.
+- **Secrets** (passwords, tokens, keys, PINs, card numbers) are masked wherever they are named, whatever the settings.
 - **Personal data** (full names, emails, phones, postal addresses, birth dates, avatars, national ids) is replaced by `REDACTED`.
 - **Everything else is shown**, IP addresses, user agents and fields nobody has listed included. When in doubt, show.
 
@@ -26,7 +26,8 @@ An empty value stays as it is, so that a missing email looks missing: `null`, `N
 
 ## Adding a field
 
-- **A field with personal data under a new name:** add the name to `Masking.personal`. It is then masked in bodies, headers, URLs, task payloads and partner calls.
+- **A secret under a new name:** add the name to `Masking.secret`. It is then masked in bodies, headers, URLs, task payloads and partner calls, whatever the settings. The list starts with the `SensitiveNames` of http4s-stir: `password`, `token`, `secret`, `key`, `session`, `signature` and the like, and any word that ends in `token`, `secret` or `password`.
+- **A field with personal data under a new name:** add the name to `Masking.personal`. It is then masked in the same places, unless the setting below shows it.
 - **A field that is masked by mistake:** add its name to `Masking.shown`. `flagKey` is there because the secret names include `key`.
 - **A task payload with a field that is private only there:** `TaskDescriptor[A]("send-mail", maskedFields = Set("subject", "body"))`. These stay masked in development too, since a mail body can hold a reset link.
 - **A column:** `.redacted` on its codec, before `.opt`: `column("email", text.as[EmailAddress].redacted.opt)`. `MaskedColumnsSpec` fails when a column whose name is on the lists lacks it. A column with a name that says nothing, such as `metadata`, needs the mark as well, and no check can tell. That goes for every JSON column that can hold a secret or personal data: names inside a SQL value are not looked at. When its content helps with debugging, put it on a span through `Masking.json`, as the outbox does.
@@ -47,7 +48,7 @@ printf %s 'ann@example.com' | openssl dgst -sha256 -hmac "$FINGERPRINT_SECRET"
 
 ## What still gets through
 
-- A personal field under a name that isn't on the list. A bare `name` isn't: products, flags, tasks and segments use it.
+- A secret or a personal field under a name that isn't on its list. A bare `name` isn't: products, flags, tasks and segments use it.
 - Free text that people type. Email addresses inside it are masked; names are not, and neither is an address that the log limit cuts before its `@`.
 - Postgres quotes values in its own error texts: the whole row when a `NOT NULL` or `CHECK` constraint rejects it (`Failing row contains (…)`), and the value a unique index already has (`Key (email)=(…) already exists`). Skunk puts that text into the exception and onto its span before the app sees it.
 - A row that Skunk can't decode: its exception shows the first 15 characters of every column of that row, `.redacted` ones included.

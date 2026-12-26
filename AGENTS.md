@@ -89,8 +89,9 @@ Use these skills instead of rebuilding the steps from existing modules:
   `exemptions`, with the reason)
 * in main sources read the time from `Clock[IO]`, never `Instant.now()`
   (`WallClockSpec` fails otherwise)
-* log ids, never names or emails. A field with personal data under a new name
-  goes into `Masking.personal`, and its column gets `.redacted`
-  (`MaskedColumnsSpec` fails otherwise; doc `masking`). So does a JSON column
-  that can hold personal data, which no check can see
+* log ids, never names, emails or secrets. A field under a new name goes into
+  `Masking.personal` if it holds personal data, or `Masking.secret` if it holds
+  a secret, and its column gets `.redacted` (`MaskedColumnsSpec` fails
+  otherwise; doc `masking`). So does a JSON column that can hold either, which
+  no check can see
 * comments only for what the code cannot say; most files have none

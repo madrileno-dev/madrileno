@@ -25,6 +25,13 @@ class MaskingSpec extends AnyWordSpec with Matchers {
         .filterNot(masking.hides) shouldBe empty
     }
 
+    "hide secrets that do not sound like one, whatever the settings" in {
+      val names = List("pin", "pinCode", "recovery_code", "backupCodes", "creditCardNumber", "connectionString", "db-connection-string")
+      names.filterNot(masking.hides) shouldBe empty
+      names.filterNot(dev.hides) shouldBe empty
+      List("pinned", "shippingCode", "cardType", "connectionCount").filter(masking.hides) shouldBe empty
+    }
+
     "show everything else, unknown names included" in {
       List("name", "wineName", "ipAddress", "userAgent", "salary", "emailVerified", "email_verified", "storageKey", "flag_key", "targetingKey")
         .filter(masking.hides) shouldBe empty
