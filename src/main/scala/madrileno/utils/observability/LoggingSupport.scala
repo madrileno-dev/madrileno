@@ -1,6 +1,7 @@
 package madrileno.utils.observability
 
 import cats.effect.IO
+import madrileno.utils.db.transactor.DatabaseUnavailable
 import org.typelevel.log4cats.SelfAwareStructuredLogger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 
@@ -72,6 +73,11 @@ trait LoggingSupport {
       traceFields.flatMap(traceCtx => withNewCtx(ctx ++ traceCtx))
 
     private def propagateNewContext(withNewCtx: Map[String, String] => IO[Unit]): IO[Unit] = propagateContext(Map.empty)(withNewCtx)
+  }
+
+  protected def logFailure(error: Throwable)(message: => String)(using TelemetryContext): IO[Unit] = error match {
+    case DatabaseUnavailable() => logger.warn(error)(message)
+    case _                     => logger.error(error)(message)
   }
 
   protected def isLogged(level: Int): Boolean = level >= 1 && level <= 4

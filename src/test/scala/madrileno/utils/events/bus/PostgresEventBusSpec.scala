@@ -4,6 +4,7 @@ import cats.effect.std.Supervisor
 import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.{IO, Ref, Resource}
 import cats.syntax.all.*
+import ch.qos.logback.classic.Level
 import fs2.Stream
 import io.opentelemetry.api.OpenTelemetry
 import madrileno.support.{LogCapture, RecordingTracer, TestData, TestTransactor}
@@ -16,6 +17,7 @@ import org.typelevel.otel4s.metrics.Meter
 import org.typelevel.otel4s.trace.Tracer
 import skunk.data.{Identifier, Notification}
 
+import java.net.ConnectException
 import scala.concurrent.duration.*
 
 class PostgresEventBusSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with TestTransactor {
@@ -113,7 +115,7 @@ class PostgresEventBusResilienceSpec extends AsyncWordSpec with AsyncIOSpec with
     override def notify(channel: Identifier, payload: String): IO[Unit]                                      = delegate.notify(channel, payload)
     override def listen(channel: Identifier, maxQueued: Int): Resource[IO, Stream[IO, Notification[String]]] =
       Resource.eval(failures.modify(n => (n - 1, n))).flatMap { remaining =>
-        if (remaining > 0) Resource.eval(IO.raiseError(new RuntimeException("simulated LISTEN failure")))
+        if (remaining > 0) Resource.eval(IO.raiseError(new ConnectException("Connection refused")))
         else delegate.listen(channel, maxQueued)
       }
   }
@@ -195,6 +197,18 @@ class PostgresEventBusResilienceSpec extends AsyncWordSpec with AsyncIOSpec with
               published should (include("event_bus.publish") and include("<hidden>") and not include "Zofia")
             }
         }
+      }
+    }
+
+    "log once when LISTEN fails and once when it works again" in {
+      Supervisor[IO].use { sup =>
+        given Supervisor[IO] = sup
+        val name             = channel("eventbus_outage_test")
+        for {
+          failures <- Ref.of[IO, Int](3)
+          bus = EventBusRuntime.postgres(new FlakyListenTransactor(transactor, failures)).topic[Sample](name, maxQueued = 64)
+          captured <- LogCapture.during(bus.subscribeAwait.use(_ => IO.unit)).timeout(testTimeout)
+        } yield captured._2.filter(_.getFormattedMessage.contains(name)).map(_.getLevel) shouldBe List(Level.WARN, Level.INFO)
       }
     }
 

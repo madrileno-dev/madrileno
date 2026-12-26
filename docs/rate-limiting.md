@@ -62,7 +62,7 @@ Three out-of-the-box extractors, plus your own:
 | ------------------------------ | ------------------------------------------------------------------------------------------ | ----------------------------------------------------- |
 | `byClientIpForwarded` (default) | The client IP, resolving `X-Forwarded-For` **only through configured trusted proxies**; otherwise the socket IP. | The default. Safe whether or not you sit behind a proxy. |
 | `byClientIp`                   | The socket-level remote IP. Always ignores `X-Forwarded-For`.                              | When you explicitly never want to honor forwarded headers. |
-| `byHeader(name)`               | The value of an arbitrary header, or `"unknown"`.                                          | Internal-only paths keyed on an internal client ID.   |
+| `byHeader(name)`               | The name and value of an arbitrary header (`X-Client: a`), or `"unknown"`.                 | Internal-only paths keyed on an internal client ID.   |
 | Custom `Request[IO] => String` | Anything you can compute from the request. Most usefully, the authenticated user.          | Per-user limits inside an authed route.               |
 
 ### Why the default is trusted-proxy aware
@@ -95,7 +95,7 @@ def authedRoutes(authContext: AuthContext): Route = {
 }
 ```
 
-The `s"user:..."` prefix isn't strictly required — `byHeader` returns raw values too — but it makes log lines and any cross-key collisions self-describing. Pick a naming convention and stick with it (`user:...`, `ip:...`, `apikey:...`).
+The `s"user:..."` prefix isn't strictly required, but it makes any cross-key collision and the [log line](#observability) self-describing. The log hides the value when its name is one that telemetry hides, such as `apikey:…`; a secret without a name would be shown. Pick a naming convention and stick with it (`user:...`, `ip:...`, `apikey:...`).
 
 ## What the algorithm is and isn't
 
@@ -204,7 +204,7 @@ The auth limits are per-IP because they're public, pre-authentication endpoints 
 
 ## Observability
 
-The directive doesn't ship metrics or spans of its own. To know how often rate limiting fires, add a counter at the call site or extend `RateLimitDirectives` to record an OTel counter on the over-limit branch — both fine. The 429 responses already show up in the http4s server metrics by status code, so you can dashboard "429 rate per route" without code changes.
+Every 429 counts in `rate_limit.rejected{limiter="auctions.list"}`. The first one that a caller gets in a window also logs an INFO line with the limiter and the caller, so a limit that is too tight, or an abusive client, can be found without a line per rejected request.
 
 ## Where to look next
 

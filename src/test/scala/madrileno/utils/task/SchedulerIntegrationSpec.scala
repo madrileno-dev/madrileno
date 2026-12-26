@@ -2,6 +2,7 @@ package madrileno.utils.task
 
 import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.{Clock, IO, Ref}
+import cats.syntax.all.*
 import io.opentelemetry.api.OpenTelemetry
 import io.opentelemetry.sdk.trace.data.SpanData
 import madrileno.support.{RecordingTracer, TestTransactor}
@@ -34,6 +35,16 @@ class SchedulerIntegrationSpec extends AsyncWordSpec with AsyncIOSpec with Match
   }
 
   "Scheduler" should {
+    "start waiting tasks as slots free up, not one batch per polling interval" in {
+      for {
+        done <- Ref.of[IO, Int](0)
+        task      = Task.oneTime(TaskDescriptor[Unit]("test-burst"))(_ => IO.sleep(20.millis) *> done.update(_ + 1))
+        scheduler = Scheduler(transactor, config.copy(pollingInterval = 1.minute, concurrency = 2))
+        _    <- transactor.inSession((1 to 9).toList.traverse_(n => scheduler.client.schedule(task.instance(n.toString, ()))))
+        runs <- scheduler.run(oneTimeTasks = List(task)).surround(waitFor(done, target = 9))
+      } yield runs shouldBe 9
+    }
+
     "execute one-time, recurring, retry, payload, custom, and transactional tasks" in {
       for {
         onceCounter      <- Ref.of[IO, Int](0)

@@ -3,6 +3,7 @@ package madrileno.auction.services
 import cats.effect.std.UUIDGen
 import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.{Clock, IO}
+import cats.syntax.all.*
 import io.opentelemetry.api.OpenTelemetry
 import madrileno.auction.domain.*
 import madrileno.auction.gateways.VivinoGateway
@@ -22,6 +23,9 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
 import org.typelevel.otel4s.metrics.Meter
 import org.typelevel.otel4s.trace.Tracer
+import skunk.Session
+import skunk.codec.all.{text, timestamptz}
+import skunk.implicits.*
 
 import java.net.URI
 import java.time.Instant
@@ -47,7 +51,7 @@ class AuctionServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matchers wi
   private val vivinoGateway: VivinoGateway     = (_, _) => IO.pure(None)
   private val eventBus: EventBus[AuctionEvent] = EventBusRuntime.local.topic[AuctionEvent]("auction_events_test", maxQueued = 64)
   private val featureFlags                     = TestFeatureFlagService.empty
-  private lazy val service = new AuctionService(auctionRepo, bidRepo, userRepo, vivinoGateway, eventBus, transactor, mailer, featureFlags)
+  private lazy val service = new AuctionService(auctionRepo, bidRepo, userRepo, vivinoGateway, eventBus, transactor, client, mailer, featureFlags)
 
   private val ffEventBus: EventBus[FeatureFlagEvent] = EventBusRuntime.local.topic[FeatureFlagEvent]("ff_events_auction_test", maxQueued = 64)
   private lazy val ffRuleRepo                        = new RuleRepository
@@ -156,7 +160,7 @@ class AuctionServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matchers wi
 
     "populate the auction with a rating when the gateway returns one (ratings on by default)" in {
       val ratedGateway: VivinoGateway = (_, _) => IO.pure(Some(VivinoRating(Rating(BigDecimal(4.7)), RatingsCount(12345))))
-      val ratedService                = new AuctionService(auctionRepo, bidRepo, userRepo, ratedGateway, eventBus, transactor, mailer, featureFlags)
+      val ratedService = new AuctionService(auctionRepo, bidRepo, userRepo, ratedGateway, eventBus, transactor, client, mailer, featureFlags)
       for {
         seller  <- seedUser()
         created <- createAuctionOrFail(createCommand(seller.id))
@@ -176,6 +180,7 @@ class AuctionServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matchers wi
         ratedGateway,
         eventBus,
         transactor,
+        client,
         mailer,
         TestFeatureFlagService(FlagKey("auction.show-wine-ratings") -> FlagVariant.BoolVariant(false))
       )
@@ -373,6 +378,7 @@ class AuctionServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matchers wi
         vivinoGateway,
         eventBus,
         transactor,
+        client,
         mailer,
         TestFeatureFlagService(FlagKey("auction.min-bid-increment-pct") -> FlagVariant.IntVariant(5))
       )
@@ -389,7 +395,7 @@ class AuctionServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matchers wi
     }
 
     "apply the increment only to wines matched by a real wine-region segment (engine + DB)" in {
-      val flagged = new AuctionService(auctionRepo, bidRepo, userRepo, vivinoGateway, eventBus, transactor, mailer, realFeatureFlags)
+      val flagged = new AuctionService(auctionRepo, bidRepo, userRepo, vivinoGateway, eventBus, transactor, client, mailer, realFeatureFlags)
       for {
         _ <- realFeatureFlags.createSegment(
                CreateSegmentCommand(
@@ -594,17 +600,51 @@ class AuctionServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matchers wi
   "closeExpiredAuctionsTask" should {
     lazy val task = service.closeExpiredAuctionsTask
 
+    def closingRows(auctions: Auction*): IO[List[(String, Instant)]] =
+      transactor
+        .inSession {
+          summon[Session[IO]].execute(
+            sql"SELECT task_instance, next_execution FROM scheduled_task WHERE task_name = 'close-auction'".query(text *: timestamptz)
+          )
+        }
+        .map(_.collect { case (instance, next) if auctions.exists(_.id.toString == instance) => (instance, next.toInstant) })
+
+    def untilClosed(auction: Auction): IO[Unit] =
+      service
+        .getAuction(auction.id)
+        .flatMap(found => if (found.exists(_.status == AuctionStatus.Closed)) IO.unit else IO.sleep(100.millis) *> untilClosed(auction))
+        .timeout(10.seconds)
+
+    "give every expired auction a task of its own" in {
+      val past = testClock.now.minusSeconds(60)
+      for {
+        seller   <- seedUser()
+        auctions <- List.fill(2)(TestData.auction(sellerId = seller.id, startsAt = past.minusSeconds(120), endsAt = past)).traverse(seedAuction)
+        _        <- task.execution(task)
+        rows     <- closingRows(auctions*)
+      } yield rows.map(_._1) should contain theSameElementsAs auctions.map(_.id.toString)
+    }
+
+    "leave the retry time of an auction that failed to close alone" in {
+      val past    = testClock.now.minusSeconds(60)
+      val retryAt = Instant.parse("2100-01-01T00:00:00Z")
+      for {
+        seller  <- seedUser()
+        auction <- seedAuction(TestData.auction(sellerId = seller.id, startsAt = past.minusSeconds(120), endsAt = past))
+        _       <- transactor.inSession(client.schedule(service.closeAuctionTask.instance(auction.id.toString, auction.id, at = Some(retryAt))))
+        _       <- task.execution(task)
+        rows    <- closingRows(auction)
+      } yield rows shouldBe List((auction.id.toString, retryAt))
+    }
+
     "close an auction past its endsAt" in {
       for {
         seller <- seedUser()
         past = testClock.now.minusSeconds(60)
         auction <- seedAuction(TestData.auction(sellerId = seller.id, startsAt = past.minusSeconds(120), endsAt = past))
         _       <- task.execution(task)
-        found   <- service.getAuction(auction.id)
-      } yield {
-        found shouldBe defined
-        found.get.status shouldBe AuctionStatus.Closed
-      }
+        _       <- scheduler.run(oneTimeTasks = List(service.closeAuctionTask)).surround(untilClosed(auction))
+      } yield succeed
     }
 
     "leave non-expired auctions open" in {
@@ -622,7 +662,7 @@ class AuctionServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matchers wi
 
     "notify seller and winner when auction with bids closes" in {
       scheduler
-        .run(oneTimeTasks = List(mailer.sendMailTask))
+        .run(oneTimeTasks = List(mailer.sendMailTask, service.closeAuctionTask))
         .use { _ =>
           for {
             _      <- clearMailpit()
@@ -651,7 +691,7 @@ class AuctionServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matchers wi
 
     "notify only seller when auction with no bids closes" in {
       scheduler
-        .run(oneTimeTasks = List(mailer.sendMailTask))
+        .run(oneTimeTasks = List(mailer.sendMailTask, service.closeAuctionTask))
         .use { _ =>
           for {
             _      <- clearMailpit()
@@ -671,18 +711,18 @@ class AuctionServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matchers wi
         }
     }
 
-    "be idempotent — second run on already-closed auction is a no-op" in {
+    "be idempotent — closing an already closed auction is a no-op" in {
+      val past = testClock.now.minusSeconds(60)
       for {
-        seller <- seedUser()
-        past = testClock.now.minusSeconds(60)
+        seller  <- seedUser()
         auction <- seedAuction(TestData.auction(sellerId = seller.id, startsAt = past.minusSeconds(120), endsAt = past))
-        _       <- task.execution(task)
-        first   <- service.getAuction(auction.id)
-        _       <- task.execution(task)
-        second  <- service.getAuction(auction.id)
+        closing = service.closeAuctionTask.instance(auction.id.toString, auction.id)
+        (first, _) <- withObservedEvent(closing.execution(closing))
+        _          <- closing.execution(closing)
+        found      <- service.getAuction(auction.id)
       } yield {
-        first.get.status shouldBe AuctionStatus.Closed
-        second.get.status shouldBe AuctionStatus.Closed
+        first shouldBe a[AuctionEvent.AuctionClosed]
+        found.map(_.status) shouldBe Some(AuctionStatus.Closed)
       }
     }
   }

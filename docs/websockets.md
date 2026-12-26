@@ -124,7 +124,7 @@ val receive: Pipe[IO, WebSocketFrame, Unit] = _.evalMap {
   case WebSocketFrame.Text(payload, _) =>
     parser.decode[InboundCommand](payload) match {
       case Right(cmd) => handle(cmd)
-      case Left(err)  => logger.warn(err)(s"Bad WS frame: $payload")
+      case Left(err)  => logger.info(err)(s"Bad WS frame: $payload")
     }
   case _ => IO.unit  // ignore non-text frames
 }

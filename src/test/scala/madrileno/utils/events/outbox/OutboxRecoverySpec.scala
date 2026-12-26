@@ -3,9 +3,10 @@ package madrileno.utils.events.outbox
 import cats.effect.IO
 import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.syntax.all.*
+import ch.qos.logback.classic.Level
 import io.circe.Json
 import io.opentelemetry.api.OpenTelemetry
-import madrileno.support.{RecordingTracer, TestData, TestTransactor}
+import madrileno.support.{LogCapture, RecordingTracer, TestData, TestTransactor}
 import madrileno.utils.observability.TelemetryContext
 import madrileno.utils.task.{Scheduler, SchedulerConfig}
 import org.scalatest.matchers.should.Matchers
@@ -17,6 +18,7 @@ import skunk.codec.all.*
 import skunk.implicits.*
 
 import java.time.Instant
+import scala.concurrent.duration.*
 
 class OutboxRecoverySpec extends AsyncWordSpec with AsyncIOSpec with Matchers with TestTransactor {
 
@@ -82,6 +84,25 @@ class OutboxRecoverySpec extends AsyncWordSpec with AsyncIOSpec with Matchers wi
         _ <- recovery(d).recoverOnce
         n <- scheduledCount(List(e.id))
       } yield n shouldBe 1L
+    }
+
+    "warn once about deliveries of a consumer that isn't registered, not on every pass" in {
+      val events = List.fill(2)(DomainEvent(DomainEventId(TestData.randomUuid()), "unrelated.v1", "dispatch", TestData.randomUuid(), Json.obj(), now))
+      val recovers = recovery(subscribed)
+      for {
+        _        <- events.traverse_(e => transactor.inTransaction(outbox.append(e) *> delivery.openDelivery(e.id, "retired-consumer", now).void))
+        captured <- LogCapture.during(recovers.recoverOnce.replicateA_(3))
+      } yield captured._2.filter(_.getFormattedMessage.contains("retired-consumer")).map(_.getLevel) shouldBe List(Level.WARN)
+    }
+
+    "log a failed pass as ERROR when the database is there, since the next one will fail too" in {
+      val withoutTables = transactorWith(pg => pg.copy(parameters = pg.parameters + ("search_path" -> "nowhere")))
+      withoutTables.use { misconfigured =>
+        val recovers = new OutboxRecovery(subscribed, delivery, schedulerClient, misconfigured, OutboxConfig())
+        LogCapture
+          .during(recovers.run.surround(IO.sleep(2.seconds)))
+          .asserting(_._2.filter(_.getFormattedMessage.startsWith("outbox recovery pass failed")).map(_.getLevel) shouldBe List(Level.ERROR))
+      }
     }
 
     "wrap a pass in an outbox.recover span carrying the opened and re-enqueued counts" in {

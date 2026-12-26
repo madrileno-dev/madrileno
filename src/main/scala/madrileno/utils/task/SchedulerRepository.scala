@@ -114,6 +114,15 @@ private[task] class ClientSchedulerRepository(using clock: Clock[IO]) {
     }
   }
 
+  def saveIfNotExists[A](task: Task[A]): DB[Boolean] =
+    clock.realTimeInstant.flatMap { now =>
+      summon[Session[IO]]
+        .option(sql"""INSERT INTO ${table.n} (${table.*}) VALUES (${table.c})
+           ON CONFLICT (${table.taskName.n}, ${table.taskInstance.n}) DO NOTHING
+           RETURNING ${table.*}""".query(table.c))(TaskRow.fromTask(task, now))
+        .map(_.isDefined)
+    }
+
   def list: DB[List[TaskRow]] = {
     val q = sql"""SELECT ${table.*} FROM ${table.n}""".query(table.c)
     summon[Session[IO]].execute(q)
