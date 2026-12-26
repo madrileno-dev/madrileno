@@ -3,6 +3,7 @@ package madrileno.auth.services
 import cats.effect.std.{SecureRandom, UUIDGen}
 import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.{Clock, IO}
+import ch.qos.logback.classic.Level
 import io.opentelemetry.api.OpenTelemetry
 import madrileno.auth.domain.*
 import madrileno.auth.repositories.*
@@ -21,7 +22,7 @@ import skunk.Session
 import skunk.codec.all.uuid
 import skunk.implicits.*
 
-import java.net.URI
+import java.net.{SocketTimeoutException, URI}
 import java.time.Duration
 import scala.concurrent.duration.*
 
@@ -55,10 +56,11 @@ class AuthenticationServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matc
   private def serviceWithFreshAuth(
     validFor: Duration = Duration.ofDays(90),
     reuseGrace: Duration = reuseGrace,
-    maxFamilyAge: Duration = maxFamilyAge
+    maxFamilyAge: Duration = maxFamilyAge,
+    verifier: Option[ExternalAuthVerifier] = None
   ) = {
     val token     = freshVerifiedToken()
-    val verifiers = AuthVerifiers(Map(Provider.Firebase -> new FakeAuthVerifier(token)))
+    val verifiers = AuthVerifiers(Map(Provider.Firebase -> verifier.getOrElse(new FakeAuthVerifier(token))))
     val svc       = new AuthenticationService(
       userAuthRepo,
       refreshTokenRepo,
@@ -91,6 +93,18 @@ class AuthenticationServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matc
     "return ProviderUnavailable for an unknown provider" in {
       val (service, _) = serviceWithFreshAuth()
       service.authenticateWithProvider(Provider("nope"), command).map(_ shouldBe AuthenticationResult.ProviderUnavailable)
+    }
+
+    "return ProviderUnreachable, and log why, when the token could not be checked" in {
+      val outage       = new SocketTimeoutException("keys endpoint timed out")
+      val (service, _) = serviceWithFreshAuth(verifier = Some(_ => IO.raiseError(outage)))
+      LogCapture.during(service.authenticateWithProvider(Provider.Firebase, command)).asserting { case (result, logged) =>
+        result shouldBe AuthenticationResult.ProviderUnreachable
+        logged
+          .filter(_.getFormattedMessage.startsWith("Could not check a"))
+          .map(event => (event.getLevel, event.getThrowableProxy.getMessage)) shouldBe
+          List((Level.ERROR, "keys endpoint timed out"))
+      }
     }
 
     "return Authenticated on subsequent login" in {

@@ -42,18 +42,22 @@ class AuthenticationService(
       case None =>
         logger.warn(s"No auth verifier configured for provider $provider").as(AuthenticationResult.ProviderUnavailable)
       case Some(verifier) =>
-        verifier.verifyToken(command.token).flatMap {
-          case Left(t) =>
+        verifier.verifyToken(command.token).attempt.flatMap {
+          case Left(outage) =>
+            logger
+              .error(outage)(s"Could not check a $provider token (${fingerprinter(command.token)}), so the login was not decided")
+              .as(AuthenticationResult.ProviderUnreachable)
+          case Right(Left(t)) =>
             logger
               .error(
                 s"Failed to authenticate with $provider (token ${fingerprinter(command.token)}): ${t.getMessage} ${t.getStackTrace.toList.mkString("\n")}"
               )
               .as(AuthenticationResult.InvalidToken)
-          case Right(verifiedToken) if verifiedToken.provider != provider =>
+          case Right(Right(verifiedToken)) if verifiedToken.provider != provider =>
             logger
               .error(s"Verifier for $provider returned a token claiming provider ${verifiedToken.provider}; refusing")
               .as(AuthenticationResult.InvalidToken)
-          case Right(verifiedToken) =>
+          case Right(Right(verifiedToken)) =>
             transactor.inTransaction(upsertAndIssueTokens(verifiedToken, command))
         }
     }
@@ -337,6 +341,7 @@ enum AuthenticationResult {
   case UserBlocked
   case InvalidToken
   case ProviderUnavailable
+  case ProviderUnreachable
 }
 
 final case class LogoutCommand(refreshToken: RefreshTokenSecret)

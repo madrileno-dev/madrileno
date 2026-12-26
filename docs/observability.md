@@ -107,7 +107,7 @@ For outbound HTTP, the `traceparent` W3C header is still injected via `tracer.pr
 
 Use `fields.scope` for anything else that a whole unit of work shares, such as a tenant. A scope replaces the fields of the one around it.
 
-There's a non-tracing variant for callers who don't have a `TelemetryContext`: `loggerWithoutTracing`. Use it sparingly — anything in a request path or task should have the context.
+There's a non-tracing variant for callers who don't have a `TelemetryContext`: `loggerWithoutTracing`. Use it sparingly — anything in a request path or task should have the context. `Main.reportFailure` is one such place: an error in a fiber that nobody waits for ends up there, and it is logged as an ERROR.
 
 ## Postgres query telemetry
 

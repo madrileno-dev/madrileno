@@ -1,27 +1,20 @@
 package madrileno.auth.services
 
+import cats.effect.IO
 import cats.effect.testing.scalatest.AsyncIOSpec
-import cats.effect.{IO, Ref}
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
 import madrileno.auth.domain.{ExternalAuthToken, Provider}
-import madrileno.support.TestCacheRuntime
+import madrileno.auth.gateways.SigningKeyGateway
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
-import sttp.capabilities.fs2.Fs2Streams
-import sttp.client4.WebSocketStreamBackend
-import sttp.client4.impl.cats.CatsMonadAsyncError
-import sttp.client4.testing.{ResponseStub, WebSocketStreamBackendStub}
-import sttp.model.StatusCode
 
 import java.security.KeyPairGenerator
 import java.security.interfaces.{RSAPrivateKey, RSAPublicKey}
 import java.time.Instant
-import java.util.Base64
 
 class OidcAuthVerifierSpec extends AsyncWordSpec with AsyncIOSpec with Matchers {
   private val issuer   = "https://issuer.example.com"
-  private val audience = "madrileno-client"
   private val provider = Provider("example")
 
   private val (publicKey, privateKey) = {
@@ -34,26 +27,9 @@ class OidcAuthVerifierSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
     }
   }
 
-  private def base64Url(bytes: Array[Byte]): String = Base64.getUrlEncoder.withoutPadding.encodeToString(bytes)
+  private val signingKeyGateway: SigningKeyGateway = keyId => IO.pure(Option.when(keyId == "kid-1")(publicKey))
 
-  private def jwksJson(kid: String): String = {
-    val n = base64Url(publicKey.getModulus.toByteArray.dropWhile(_ == 0))
-    val e = base64Url(publicKey.getPublicExponent.toByteArray)
-    s"""{"keys":[{"kid":"$kid","kty":"RSA","n":"$n","e":"$e"},{"kid":"ec-key","kty":"EC"}]}"""
-  }
-
-  private def discoveryJson(advertisedIssuer: String, jwksUri: String): String =
-    s"""{"issuer":"$advertisedIssuer","jwks_uri":"$jwksUri"}"""
-
-  private def routingBackend(calls: Ref[IO, List[String]])(respond: PartialFunction[String, String]): WebSocketStreamBackend[IO, Fs2Streams[IO]] =
-    WebSocketStreamBackendStub[IO, Fs2Streams[IO]](new CatsMonadAsyncError[IO]()).whenAnyRequest
-      .thenRespondF { request =>
-        val path = request.uri.path.mkString("/", "/", "")
-        calls.update(_ :+ path) *>
-          IO.pure(respond.lift(path).fold(ResponseStub.adjust("not found", StatusCode.NotFound))(body => ResponseStub.adjust(body)))
-      }
-
-  private def signed(kid: String): ExternalAuthToken = {
+  private def signed(kid: String, audience: String): ExternalAuthToken = {
     val now = Instant.now()
     ExternalAuthToken(
       JWT
@@ -68,98 +44,29 @@ class OidcAuthVerifierSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
     )
   }
 
-  private def config(jwksUri: Option[String]): OidcProviderConfig =
-    OidcProviderConfig(issuer = issuer, audience = audience, jwksUri = jwksUri)
+  private def verifier(audience: String): ExternalAuthVerifier =
+    OidcAuthVerifier(provider, OidcProviderConfig(issuer = issuer, audience = audience, jwksUri = None), signingKeyGateway)
 
   "OidcAuthVerifier" should {
-    "discover the JWKS endpoint and verify a token against it" in {
+    "accept a token for any of the configured audiences, and no other" in {
       for {
-        calls <- Ref.of[IO, List[String]](Nil)
-        backend = routingBackend(calls) {
-                    case "/.well-known/openid-configuration" => discoveryJson(issuer, s"$issuer/keys")
-                    case "/keys"                             => jwksJson("kid-1")
-                  }
-        verifier = OidcAuthVerifier(provider, config(None), backend, TestCacheRuntime.unbounded)
-        first  <- verifier.verifyToken(signed("kid-1"))
-        second <- verifier.verifyToken(signed("kid-1"))
-        seen   <- calls.get
+        web    <- verifier("web-client, mobile-client").verifyToken(signed("kid-1", "web-client"))
+        mobile <- verifier("web-client, mobile-client").verifyToken(signed("kid-1", "mobile-client"))
+        other  <- verifier("web-client, mobile-client").verifyToken(signed("kid-1", "other-client"))
       } yield {
-        first.map(_.providerUserId.unwrap) shouldBe Right("subject-1")
-        second.isRight shouldBe true
-        seen shouldBe List("/.well-known/openid-configuration", "/keys")
+        List(web, mobile).map(_.map(_.providerUserId.unwrap)) shouldBe List(Right("subject-1"), Right("subject-1"))
+        other.isLeft shouldBe true
       }
     }
 
-    "use a configured jwks-uri without touching discovery" in {
-      for {
-        calls <- Ref.of[IO, List[String]](Nil)
-        backend  = routingBackend(calls) { case "/static-keys" => jwksJson("kid-1") }
-        verifier = OidcAuthVerifier(provider, config(Some(s"$issuer/static-keys")), backend, TestCacheRuntime.unbounded)
-        result <- verifier.verifyToken(signed("kid-1"))
-        seen   <- calls.get
-      } yield {
-        result.isRight shouldBe true
-        seen shouldBe List("/static-keys")
-      }
-    }
-
-    "reject a token whose kid is absent from the JWKS" in {
-      for {
-        calls <- Ref.of[IO, List[String]](Nil)
-        backend  = routingBackend(calls) { case "/static-keys" => jwksJson("kid-1") }
-        verifier = OidcAuthVerifier(provider, config(Some(s"$issuer/static-keys")), backend, TestCacheRuntime.unbounded)
-        result <- verifier.verifyToken(signed("kid-other"))
-      } yield result.left.map(_.getMessage) shouldBe Left("unknown JWKS key id 'kid-other'")
-    }
-
-    "fail verification when discovery advertises a different issuer" in {
-      for {
-        calls <- Ref.of[IO, List[String]](Nil)
-        backend = routingBackend(calls) {
-                    case "/.well-known/openid-configuration" => discoveryJson("https://evil.example.com", s"$issuer/keys")
-                    case "/keys"                             => jwksJson("kid-1")
-                  }
-        verifier = OidcAuthVerifier(provider, config(None), backend, TestCacheRuntime.unbounded)
-        result <- verifier.verifyToken(signed("kid-1"))
-      } yield result.left.map(_.getMessage).left.toOption.getOrElse("") should include("issuer mismatch")
-    }
-
-    "fail verification when discovery returns an unparseable jwks_uri" in {
-      for {
-        calls <- Ref.of[IO, List[String]](Nil)
-        backend  = routingBackend(calls) { case "/.well-known/openid-configuration" => discoveryJson(issuer, "http://host:abc") }
-        verifier = OidcAuthVerifier(provider, config(None), backend, TestCacheRuntime.unbounded)
-        result <- verifier.verifyToken(signed("kid-1"))
-      } yield result.left.map(_.getMessage).left.toOption.getOrElse("") should include("invalid jwks_uri")
-    }
-
-    "fail verification when the JWKS endpoint answers with an error" in {
-      for {
-        calls <- Ref.of[IO, List[String]](Nil)
-        backend  = routingBackend(calls) { case "/.well-known/openid-configuration" => discoveryJson(issuer, s"$issuer/keys") }
-        verifier = OidcAuthVerifier(provider, config(None), backend, TestCacheRuntime.unbounded)
-        result <- verifier.verifyToken(signed("kid-1"))
-      } yield result.isLeft shouldBe true
-    }
-
-    "refuse construction with an invalid configured jwks-uri" in {
-      for {
-        calls <- Ref.of[IO, List[String]](Nil)
-        backend  = routingBackend(calls)(PartialFunction.empty)
-        verifier = OidcAuthVerifier(provider, config(Some("http://host:abc")), backend, TestCacheRuntime.unbounded)
-        result <- verifier.verifyToken(signed("kid-1"))
-      } yield result.left.map(_.getMessage).left.toOption.getOrElse("") should include("invalid jwks-uri")
+    "reject a token signed with a key the provider doesn't have" in {
+      verifier("web-client")
+        .verifyToken(signed("kid-other", "web-client"))
+        .asserting(_.left.map(_.getMessage) shouldBe Left("example ID token: unknown signing key id 'kid-other'"))
     }
 
     "refuse an empty audience" in {
-      IO(
-        OidcAuthVerifier(
-          provider,
-          config(None).copy(audience = " , "),
-          routingBackend(Ref.unsafe(Nil))(PartialFunction.empty),
-          TestCacheRuntime.unbounded
-        )
-      ).attempt
+      IO(verifier(" , ")).attempt
         .asserting(_.left.map(_.getMessage).left.toOption.getOrElse("") should include("non-empty audience"))
     }
   }

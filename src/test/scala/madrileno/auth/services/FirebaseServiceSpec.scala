@@ -25,7 +25,7 @@ class FirebaseServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matchers {
     }
   }
 
-  private val service = new FirebaseService(projectId, _ => IO.pure(publicKey))
+  private val service = new FirebaseService(projectId, _ => IO.pure(Some(publicKey)))
 
   private def token(authTime: Option[Long], subject: String = "firebase-uid"): ExternalAuthToken = {
     val now     = Instant.now()

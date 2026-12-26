@@ -153,7 +153,7 @@ Adding a new rejection means adding a clause; if you forget, stir falls back to 
 `IO`'s error channel is reserved for things that genuinely went wrong:
 
 - **Database errors** — Postgres connection lost, deadlock detected, query timeout.
-- **External-service failures** — S3 timeout, Firebase JWT verification crash, SMTP unreachable.
+- **External-service failures** — S3 timeout, SMTP unreachable.
 - **Resource limits hit** — `ObjectTooLarge` raised by `ObjectStore.fetchBytes` when the object exceeds the configured cap.
 - **Bugs** — illegal states reached because of a code mistake, not a request.
 
@@ -170,7 +170,7 @@ case e: Exception =>
 
 `serverError` logs the error with the trace-id and answers with the error envelope, carrying the trace-id and the propagation headers.
 
-`IllegalArgumentException` is treated specially — it short-circuits to 400 with `rejection:static-validation-failed`. That's because kebs's `validate` and similar guards throw `IllegalArgumentException` for value-construction failures that managed to reach a handler unprotected. It's a safety net, not a primary error path; the right place for those is at the codec boundary, before the value reaches any service.
+`IllegalArgumentException` is treated specially — it short-circuits to 400 with `rejection:static-validation-failed`. That's because kebs's `validate` and similar guards throw `IllegalArgumentException` for value-construction failures that managed to reach a handler unprotected. It's a safety net, not a primary error path; the right place for those is at the codec boundary, before the value reaches any service. A WARN with the stack trace says which check it was, since the same exception can also come from a bug or a library.
 
 ## When to use `IO.raiseError`
 

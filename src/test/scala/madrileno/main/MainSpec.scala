@@ -1,5 +1,8 @@
 package madrileno.main
 
+import cats.effect.unsafe.implicits.global
+import ch.qos.logback.classic.Level
+import madrileno.support.LogCapture
 import madrileno.utils.config.Environment
 import madrileno.utils.observability.Masking
 import org.scalatest.matchers.should.Matchers
@@ -25,6 +28,13 @@ class MainSpec extends AnyWordSpec with Matchers {
 
     "not cut the process short when the drain window is missing" in {
       Main.shutdownHookTimeout(ConfigSource.string("http {}")) shouldBe Duration.Inf
+    }
+  }
+
+  "Main.reportFailure" should {
+    "send an error nobody handled to the log, with its stack trace" in {
+      val (_, logged) = LogCapture.during(Main.reportFailure(new IllegalStateException("lost in a fiber"))).unsafeRunSync()
+      logged.filter(_.getLevel == Level.ERROR).flatMap(event => Option(event.getThrowableProxy).map(_.getMessage)) should contain("lost in a fiber")
     }
   }
 
