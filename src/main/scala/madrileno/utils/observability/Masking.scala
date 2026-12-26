@@ -154,7 +154,11 @@ object Masking {
     "access control allow credentials",
     "auth provider",
     "authorization endpoint",
+    "cache creation input tokens",
+    "cache read input tokens",
+    "cached tokens",
     "completion tokens",
+    "completion tokens details",
     "email notifications",
     "email verified",
     "flag key",
@@ -162,11 +166,15 @@ object Masking {
     "input tokens",
     "is mobile",
     "keys",
+    "max completion tokens",
+    "max output tokens",
     "max tokens",
     "output tokens",
     "phone verified",
     "prompt tokens",
+    "prompt tokens details",
     "public key",
+    "reasoning tokens",
     "sec ch ua mobile",
     "session count",
     "sort key",
@@ -175,7 +183,8 @@ object Masking {
     "token count",
     "token endpoint",
     "token type",
-    "total tokens"
+    "total tokens",
+    "x idempotency key"
   )
 
   def isPersonal(name: String): Boolean = !isShown(name) && personalNames(name)

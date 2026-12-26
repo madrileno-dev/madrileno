@@ -42,6 +42,15 @@ class MaskingSpec extends AnyWordSpec with Matchers {
         "promptTokens",
         "completion_tokens",
         "tokenCount",
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+        "cached_tokens",
+        "reasoning_tokens",
+        "max_completion_tokens",
+        "max_output_tokens",
+        "prompt_tokens_details",
+        "completion_tokens_details",
+        "X-Idempotency-Key",
         "authProvider",
         "phoneVerified"
       )
@@ -66,6 +75,7 @@ class MaskingSpec extends AnyWordSpec with Matchers {
       masking.text("see https://app.example/reset?token=abc123&page=2#access_token=xyz") shouldBe
         "see https://app.example/reset?token=REDACTED&page=2#access_token=REDACTED"
       masking.text("login failed for password=hunter2 at 10:00") shouldBe "login failed for password=REDACTED at 10:00"
+      masking.text("refused Authorization=Bearer abc.def from 10.0.0.1") shouldBe "refused Authorization=REDACTED from 10.0.0.1"
       masking.text("""body="{\"Message\":\"{\\\"token\\\":\\\"s3cret\\\",\\\"id\\\":7}\"}"""") shouldBe
         """body="{\"Message\":\"{\\\"token\\\":\\\"REDACTED\\\",\\\"id\\\":7}\"}""""
       masking.text("""{\\\"token\\\":\\\"s3\\\\\\\"cret\\\",\\\"id\\\":7}""") shouldBe """{\\\"token\\\":\\\"REDACTED\\\",\\\"id\\\":7}"""

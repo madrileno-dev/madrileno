@@ -89,7 +89,7 @@ private[observability] object NamedValues {
     """(?s)"(?:[^"\\]++|\\.)*+"|'(?:[^'\\]++|\\.)*+'|\\"(?:[^"\\]++|\\(?!").)*+\\"|\\'(?:[^'\\]++|\\(?!').)*+\\'|[{}\[\]()]""".r.pattern
 
   private val clause: Pattern = """[^,;&<>"'\r\n(){}\[\]]*+""".r.pattern
-  private val word: Pattern   = """[^\s\\,;&<>"'(){}\[\]]*+""".r.pattern
+  private val word: Pattern   = """(?:(?i:Bearer|Basic|Digest|Token)\s)?[^\s\\,;&<>"'(){}\[\]]*+""".r.pattern
 
   private val quotedValue: Map[String, Pattern] = {
     for {
