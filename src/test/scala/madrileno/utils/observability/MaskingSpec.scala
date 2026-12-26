@@ -5,6 +5,7 @@ import io.circe.{Decoder, Json}
 import org.http4s.Uri
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
+import skunk.RedactionStrategy
 
 import java.util.concurrent.atomic.AtomicReference
 import scala.concurrent.duration.*
@@ -26,10 +27,29 @@ class MaskingSpec extends AnyWordSpec with Matchers {
     }
 
     "hide secrets that do not sound like one, whatever the settings" in {
-      val names = List("pin", "pinCode", "pincode", "recovery_code", "backupCodes", "creditCardNumber", "connectionString", "db-connection-string")
+      val names = List(
+        "pin",
+        "pinCode",
+        "pincode",
+        "recovery_code",
+        "backupCodes",
+        "creditCardNumber",
+        "connectionString",
+        "db-connection-string",
+        "passcode",
+        "totp",
+        "totp_code"
+      )
       names.filterNot(masking.hides) shouldBe empty
       names.filterNot(dev.hides) shouldBe empty
       List("pinned", "shippingCode", "cardType", "connectionCount").filter(masking.hides) shouldBe empty
+    }
+
+    "hide a birth date and the addresses of an order, but not their ids" in {
+      List("dob", "shippingAddress", "billing_address", "delivery-address", "shippingAddresses", "home_addresses").filterNot(
+        masking.hides
+      ) shouldBe empty
+      List("shippingAddressId", "billing_address_id", "deliveryAddressId", "shippingMethod", "billingPeriod").filter(masking.hides) shouldBe empty
     }
 
     "show everything else, unknown names included" in {
@@ -358,6 +378,35 @@ class MaskingSpec extends AnyWordSpec with Matchers {
 
     "mask addresses in any other error" in {
       masking.failure(new IllegalArgumentException("no user ann@example.com")) shouldBe "java.lang.IllegalArgumentException: no user REDACTED"
+    }
+  }
+
+  "a deployment that hides contents" should {
+    val strict = new Masking(showPersonalData = false, showContents = false)
+
+    "hide a body and a payload whole, and say that a body is empty" in {
+      strict.body(Some("application/json"), """{"diagnosis":"flu"}""") shouldBe "<hidden, 19 chars>"
+      strict.body(Some("text/plain"), "flu") shouldBe "<hidden, 3 chars>"
+      strict.body(None, "") shouldBe ""
+      strict.payload(json("""{"diagnosis":"flu"}""")) shouldBe "<hidden>"
+      masking.payload(json("""{"diagnosis":"flu","email":"a@b.c"}""")) shouldBe """{"diagnosis":"flu","email":"REDACTED"}"""
+    }
+
+    "say where a body can't be read without quoting it" in {
+      val refused: Decoder[Int] = Decoder[Int].emap(value => Left(s"$value is too much"))
+      strict.failure(failureOf[Map[String, String]]("""{"count":7}""")) shouldBe "at .count: wrong type, expecting string"
+      strict.failure(failureOf[Map[String, Int]]("""{"count":7}""")(using Decoder.decodeMap(using summon, refused))) shouldBe
+        "at .count: the value is masked"
+    }
+
+    "hide every SQL value" in {
+      strict.sqlValues shouldBe RedactionStrategy.All
+      masking.sqlValues shouldBe RedactionStrategy.OptIn
+    }
+
+    "still show URLs and texts, masked" in {
+      strict.url("https://p.example/x?token=s3cret&page=2") shouldBe "https://p.example/x?token=REDACTED&page=2"
+      strict.text("no user ann@example.com, id 42") shouldBe "no user REDACTED, id 42"
     }
   }
 }

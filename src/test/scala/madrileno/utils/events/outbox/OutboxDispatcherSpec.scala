@@ -2,12 +2,13 @@ package madrileno.utils.events.outbox
 
 import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.{IO, Ref}
+import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import io.opentelemetry.api.OpenTelemetry
-import madrileno.support.{RecordingTracer, TestData, TestTransactor}
+import madrileno.support.{LogCapture, RecordingTracer, TestData, TestTransactor}
 import madrileno.utils.events.EventCodec
-import madrileno.utils.observability.TelemetryContext
+import madrileno.utils.observability.{Masking, TelemetryContext}
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
 import org.typelevel.otel4s.metrics.Meter
@@ -136,6 +137,37 @@ class OutboxDispatcherSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
         _   <- runDelivery(d, "billing", e.id)
         err <- lastError(e.id, "billing")
       } yield err shouldBe Some("payload decode failed at .email: wrong type, expecting string")
+    }
+
+    "quote a value it can't read, but not when contents are hidden, and never a private one for good" in {
+      def errorWith(masking: Masking, tag: Json): IO[(Option[String], List[String])] =
+        RecordingTracer.create.flatMap { recorder =>
+          given TelemetryContext = recorder.context.copy(masking = masking)
+          val e = storedEvent(DispatchEvent(TestData.randomUuid(), "x")).copy(payload = Json.obj("id" -> TestData.randomUuid().asJson, "tag" -> tag))
+          val subscription = OutboxSubscription[DispatchEvent]("billing")(_ => IO.pure(Reaction.Done))
+          val d            = new OutboxDispatcher(List(subscription), outbox, delivery, transactor, OutboxConfig())
+          seed(e, "billing") *>
+            LogCapture
+              .during(recorder.context.tracer.span("delivery").surround(runDelivery(d, "billing", e.id)))
+              .flatMap { case (_, logged) =>
+                (lastError(e.id, "billing"), recorder.spans.map(_.map(RecordingTracer.text)))
+                  .mapN((error, spans) => (error, logged.map(_.getFormattedMessage).filter(_.contains(e.id.toString)) ++ spans))
+              }
+        }
+
+      val email = Json.obj("email" -> Json.fromString("ann@example.com"))
+      for {
+        (shown, _)       <- errorWith(Masking.default, Json.fromInt(4711))
+        (hidden, traces) <- errorWith(new Masking(showPersonalData = false, showContents = false), Json.fromInt(4711))
+        (stored, _)      <- errorWith(new Masking(showPersonalData = true), email)
+      } yield {
+        shown shouldBe Some("payload decode failed at .tag: Got value '4711' with wrong type, expecting string")
+        hidden shouldBe Some("payload decode failed at .tag: wrong type, expecting string")
+        traces.exists(_.contains("dead-lettering")) shouldBe true
+        traces.exists(_.contains("<hidden>")) shouldBe true
+        traces.filter(_.contains("4711")) shouldBe empty
+        stored.getOrElse("") should (include("REDACTED") and not include "ann@example.com")
+      }
     }
 
     "Drop marks failed with the reason and commits prior writes" in {

@@ -17,7 +17,7 @@ import madrileno.utils.events.bus.EventBusRuntime
 import madrileno.utils.events.outbox.OutboxConfig
 import madrileno.utils.http.RateLimiterRuntime
 import madrileno.utils.mailer.MailerConfig
-import madrileno.utils.observability.{LogFields, TelemetryContext}
+import madrileno.utils.observability.{LogFields, Masking, TelemetryContext}
 import madrileno.utils.resilience.CircuitBreakerRuntime
 import madrileno.utils.task.{Scheduler, SchedulerConfig}
 import org.scalatest.{BeforeAndAfterAll, Suite}
@@ -37,15 +37,18 @@ trait TestApplicationLoader extends TestDatabase with BeforeAndAfterAll { self: 
   given MeterProvider[IO]  = MeterProvider.noop[IO]
   given Tracer[IO]         = Tracer.noop[IO]
   given Meter[IO]          = Meter.noop[IO]
-  given TelemetryContext   = TelemetryContext(Meter.noop[IO], Tracer.noop[IO], OpenTelemetry.noop(), fields = LogFields.create.unsafeRunSync())
-  given Supervisor[IO]     = applicationResources.allocate(Supervisor[IO])
-  given SecureRandom[IO]   = TestGivens.secureRandom
+  given TelemetryContext   =
+    TelemetryContext(Meter.noop[IO], Tracer.noop[IO], OpenTelemetry.noop(), testMasking, fields = LogFields.create.unsafeRunSync())
+  given Supervisor[IO]   = applicationResources.allocate(Supervisor[IO])
+  given SecureRandom[IO] = TestGivens.secureRandom
 
   // Stable across the spec lifetime so tests can seed users matching the fake firebase verifier
   val firebaseToken: VerifiedExternalToken = TestData.verifiedExternalToken()
   val oidcToken: VerifiedExternalToken     = TestData.verifiedExternalToken(provider = Provider("test-oidc"))
 
   protected def rateLimiterRuntime: RateLimiterRuntime = TestRateLimiterRuntime.unbounded
+
+  protected def testMasking: Masking = Masking.default
 
   protected def testPgConfig(config: PgConfig): PgConfig = config
 
@@ -66,7 +69,7 @@ trait TestApplicationLoader extends TestDatabase with BeforeAndAfterAll { self: 
 
   lazy val application: ApplicationLoader = {
     val pgConfig        = testPgConfig(databaseConfig)
-    val transactor      = applicationResources.allocate(PgTransactor.resource(pgConfig))
+    val transactor      = applicationResources.allocate(PgTransactor.resource(pgConfig, testMasking.sqlValues))
     val httpClient      = applicationResources.allocate(HttpClientFs2Backend.resource[IO]())
     val config          = ConfigSource.default
     val schedulerConfig = SchedulerConfig()

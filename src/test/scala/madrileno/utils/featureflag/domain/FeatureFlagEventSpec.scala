@@ -10,7 +10,7 @@ class FeatureFlagEventSpec extends AnyWordSpec with Matchers {
   "FeatureFlagEvent" should {
     "say on spans and in logs which flag changed" in {
       val event = EventCodec[FeatureFlagEvent].encode(FeatureFlagEvent.Invalidated(FlagKey("new-checkout")))
-      Masking.default.json(event).noSpaces should include("new-checkout")
+      Masking.default.payload(event) should include("new-checkout")
     }
   }
 }

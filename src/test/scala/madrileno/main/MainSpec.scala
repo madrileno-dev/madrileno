@@ -30,8 +30,8 @@ class MainSpec extends AnyWordSpec with Matchers {
 
   "Main.personalDataWarning" should {
     "speak up when personal data is shown outside dev, and only then" in {
-      val shown  = Masking.Config(showPersonalData = true)
-      val masked = Masking.Config(showPersonalData = false)
+      val shown  = Masking.Config(showPersonalData = true, showContents = true)
+      val masked = Masking.Config(showPersonalData = false, showContents = true)
       Main.personalDataWarning(Environment.Prod, shown).getOrElse("") should include("LOG_SHOW_PERSONAL_DATA")
       Main.personalDataWarning(Environment.Prod, masked) shouldBe None
       Main.personalDataWarning(Environment.Dev, shown) shouldBe None

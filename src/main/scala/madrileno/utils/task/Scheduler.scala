@@ -200,7 +200,7 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
       .catchNonFatal(task.descriptor.encoder(task.payload))
       .fold(
         thrown => s"<encoder threw ${thrown.getClass.getName}>",
-        encoded => summon[TelemetryContext].masking.json(encoded, task.descriptor.maskedFields).noSpaces
+        encoded => summon[TelemetryContext].masking.payload(encoded, task.descriptor.maskedFields)
       )
     val attributes = Seq(
       nameAttr,

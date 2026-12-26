@@ -69,11 +69,12 @@ class OutboundLogSpec extends AsyncWordSpec with AsyncIOSpec with Matchers {
   private def send[T](
     request: Request[T],
     level: Int,
-    traceparent: IO[Option[String]] = IO.none
+    traceparent: IO[Option[String]] = IO.none,
+    masking: Masking = Masking.default
   ): IO[Exchange[T]] =
     HttpClientFs2Backend.resource[IO]().use { http =>
       RecordingTracer.create.flatMap { recorder =>
-        given TelemetryContext = recorder.context
+        given TelemetryContext = recorder.context.copy(masking = masking)
         val client             =
           OpenTelemetryTracingBackend(LoggingBackend(http, new OutboundLog(level), includeTimings = true, logResponseBody = true))
         for {
@@ -135,6 +136,19 @@ class OutboundLogSpec extends AsyncWordSpec with AsyncIOSpec with Matchers {
           exchange.everything should (not include "api-key-1" and not include "api-key-2" and not include "ann@" and not include "bob@")
           RecordingTracer.stringAttribute(exchange.span, "url.full").getOrElse("") should endWith("/orders?key=REDACTED&page=2")
           exchange.result.map(_.body) shouldBe Right(Right("""{"email":"bob@example.com","amount":5}"""))
+        }
+    }
+
+    "show neither body when contents are hidden, in the log, on the span or in the error" in {
+      partner(500, "application/json", """{"diagnosis":"flu"}""")
+        .use { case (port, _) =>
+          send(order(port).response(asStringOrFail), debugLevel, masking = new Masking(showPersonalData = false, showContents = false))
+        }
+        .asserting { exchange =>
+          exchange.everything should (not include "flu" and not include "\"amount\"")
+          exchange.lines.headOption.getOrElse("") should (include("/orders?key=REDACTED&page=2") and include("""body="<hidden, 39 chars>""""))
+          exchange.lines.last should (include("500") and include("""body="<hidden, 19 chars>""""))
+          exchange.result.left.toOption.map(stackTrace).getOrElse("") should (include("statusCode: 500") and not include "flu")
         }
     }
 

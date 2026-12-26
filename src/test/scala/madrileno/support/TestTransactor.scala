@@ -2,10 +2,11 @@ package madrileno.support
 
 import cats.effect.{IO, Resource}
 import madrileno.utils.db.transactor.{DB, DBInTransaction, PgConfig, PgTransactor, Transactor}
+import madrileno.utils.observability.Masking
 import org.scalatest.{BeforeAndAfterAll, Suite}
 import org.typelevel.otel4s.metrics.MeterProvider
 import org.typelevel.otel4s.trace.TracerProvider
-import skunk.{Session, Transaction}
+import skunk.{RedactionStrategy, Session, Transaction}
 
 trait TestTransactor extends TestDatabase with BeforeAndAfterAll { self: Suite =>
 
@@ -16,13 +17,13 @@ trait TestTransactor extends TestDatabase with BeforeAndAfterAll { self: Suite =
 
   protected lazy val pgConfig: PgConfig = databaseConfig
 
-  def tracedTransactor(provider: TracerProvider[IO]): Resource[IO, PgTransactor] =
-    PgTransactor.resource(pgConfig)(using provider, MeterProvider.noop[IO])
+  def tracedTransactor(provider: TracerProvider[IO], sqlValues: RedactionStrategy = Masking.default.sqlValues): Resource[IO, PgTransactor] =
+    PgTransactor.resource(pgConfig, sqlValues)(using provider, MeterProvider.noop[IO])
 
   def transactorWith(configure: PgConfig => PgConfig): Resource[IO, PgTransactor] =
-    PgTransactor.resource(configure(pgConfig))
+    PgTransactor.resource(configure(pgConfig), Masking.default.sqlValues)
 
-  private lazy val pgTransactor: PgTransactor = transactorResources.allocate(PgTransactor.resource(pgConfig))
+  private lazy val pgTransactor: PgTransactor = transactorResources.allocate(PgTransactor.resource(pgConfig, Masking.default.sqlValues))
 
   lazy val transactor: Transactor = pgTransactor
 

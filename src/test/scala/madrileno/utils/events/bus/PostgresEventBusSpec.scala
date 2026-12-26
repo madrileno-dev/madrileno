@@ -9,7 +9,7 @@ import io.opentelemetry.api.OpenTelemetry
 import madrileno.support.{LogCapture, RecordingTracer, TestData, TestTransactor}
 import madrileno.utils.db.transactor.{DB, DBInTransaction, NoOpenSession, Transactor}
 import madrileno.utils.events.EventCodec
-import madrileno.utils.observability.{LogFields, TelemetryContext}
+import madrileno.utils.observability.{LogFields, Masking, TelemetryContext}
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
 import org.typelevel.otel4s.metrics.Meter
@@ -165,6 +165,36 @@ class PostgresEventBusResilienceSpec extends AsyncWordSpec with AsyncIOSpec with
               s"""Failed to decode a notification on $name: at .name: Got value '["Ann"]' with wrong type, expecting string, payload {"id":7,"name":["Ann"],"email":"REDACTED"}"""
             )
           }
+      }
+    }
+
+    "show no payload on the span of the publisher or in the log when contents are hidden" in {
+      Supervisor[IO].use { sup =>
+        RecordingTracer.create.flatMap { recorder =>
+          given Supervisor[IO]   = sup
+          given TelemetryContext = recorder.context.copy(masking = new Masking(showPersonalData = false, showContents = false))
+          val name               = channel("eventbus_hidden_test")
+          val identifier         = Identifier.fromValue(name).toOption.getOrElse(fail(s"bad channel $name"))
+          val bus                = EventBusRuntime.postgres(transactor).topic[Sample](name, maxQueued = 64)
+          LogCapture
+            .during(bus.subscribeAwait.use { stream =>
+              for {
+                sub <- stream.take(1).compile.lastOrError.start
+                _   <- transactor.notify(identifier, """{"id":7,"name":["Zofia"]}""")
+                _   <- recorder.context.tracer.span("publisher").surround(bus.publish(Sample(3, "Zofia")))
+                _   <- sub.joinWithNever
+              } yield ()
+            })
+            .product(recorder.spans)
+            .timeout(testTimeout)
+            .asserting { case ((_, logged), spans) =>
+              logged.map(_.getFormattedMessage).filter(_.contains(name)) shouldBe List(
+                s"Failed to decode a notification on $name: at .name: wrong type, expecting string, payload <hidden, 25 chars>"
+              )
+              val published = spans.map(RecordingTracer.text).mkString
+              published should (include("event_bus.publish") and include("<hidden>") and not include "Zofia")
+            }
+        }
       }
     }
 

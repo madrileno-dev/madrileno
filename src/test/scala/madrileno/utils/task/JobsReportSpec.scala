@@ -136,6 +136,12 @@ class JobsReportSpec extends AnyWordSpec with Matchers {
       built.failingTotal shouldBe 60
     }
 
+    "show no payload when contents are hidden" in {
+      val strict = new Masking(showPersonalData = false, showContents = false)
+      val failed = row("send-mail", instance = "m-1", consecutiveFailures = Some(1)).copy(taskData = Json.obj("mailId" -> Json.fromInt(7)))
+      JobsReport(Nil, List(sendMail), Nil, List(failed), config, strict, now).failing.map(_.payload) shouldBe List("<hidden>")
+    }
+
     "show payloads without personal data and without the fields the task masks" in {
       val data = Json.obj("to" -> Json.arr(Json.fromString("ann@example.com")), "mailId" -> Json.fromInt(7), "body" -> Json.fromString("reset-token"))
       val built = report(row("send-mail", instance = "m-1", data = data, consecutiveFailures = Some(1)))

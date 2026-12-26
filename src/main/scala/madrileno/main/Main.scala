@@ -90,7 +90,7 @@ object Main extends IOApp.Simple with LoggingSupport {
       given MeterProvider[IO] = otel.meterProvider
       given Meter[IO] <- Resource.eval(summon[MeterProvider[IO]].get(appConfig.name))
       logFields       <- Resource.eval(LogFields.create)
-      given TelemetryContext = TelemetryContext(Meter[IO], Tracer[IO], otel.underlying, new Masking(maskingConfig.showPersonalData), logFields)
+      given TelemetryContext = TelemetryContext(Meter[IO], Tracer[IO], otel.underlying, Masking(maskingConfig), logFields)
       _                      = OpenTelemetryAppender.install(otel.underlying)
       application <- services(config, appConfig).releasedWithin(
                        releaseTimeout,
@@ -137,7 +137,7 @@ object Main extends IOApp.Simple with LoggingSupport {
     for {
       httpClient <- HttpClientFs2Backend.resource[IO]()
       pgConfig   <- Resource.eval(IO.delay(config.at("pg").loadOrThrow[PgConfig]))
-      transactor <- PgTransactor.resource(pgConfig)
+      transactor <- PgTransactor.resource(pgConfig, summon[TelemetryContext].masking.sqlValues)
       _          <- Resource.eval(IO.whenA(appConfig.environment == Environment.Dev)(Migrations.warnIfPending(pgConfig)))
       clock = Clock[IO]
       schedulerConfig <- Resource.eval(IO.delay(config.at("scheduler").loadOrThrow[SchedulerConfig]))

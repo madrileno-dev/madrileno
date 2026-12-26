@@ -7,12 +7,20 @@ import io.circe.{CursorOp, DecodingFailure, Json, ParsingFailure}
 import org.http4s.{MediaType, Query, Uri}
 import pl.iterators.stir.server.directives.{BodyRedactor, LogRedaction, LoggedBody, SensitiveNames, UriRedactor}
 import pureconfig.ConfigReader
+import skunk.RedactionStrategy
 
-final class Masking(showPersonalData: Boolean) {
+final class Masking(showPersonalData: Boolean, showContents: Boolean = true) {
   import Masking.*
 
-  val requestLog: LogRedaction =
-    LogRedaction.default.withNames(hides).withBodyRedactor(BodyRedactor.eval(body => IO(completeJson(body)), prefixSafe = true))
+  val requestLog: LogRedaction = {
+    val masked = LogRedaction.default.withNames(hides)
+    if (showContents) masked.withBodyRedactor(BodyRedactor.eval(body => IO(completeJson(body)), prefixSafe = true))
+    else masked.withBodyRedactor(BodyRedactor.hidden).hideRejectionValues
+  }
+
+  val sqlValues: RedactionStrategy = if (showContents) RedactionStrategy.OptIn else RedactionStrategy.All
+
+  def withoutPersonalData: Masking = new Masking(showPersonalData = false, showContents)
 
   def hides(name: String): Boolean =
     !isShown(name) && (secretNames(name) || (!showPersonalData && personalNames(name)))
@@ -22,7 +30,7 @@ final class Masking(showPersonalData: Boolean) {
     if (showPersonalData) named else emailAddress.matcher(named).replaceAll(Mask)
   }
 
-  def json(value: Json, alsoHide: Set[String] = Set.empty): Json = {
+  private[observability] def json(value: Json, alsoHide: Set[String] = Set.empty): Json = {
     def masked(depth: Int)(value: Json): Json =
       if (depth > MaxDepth && (value.isArray || value.isObject)) Json.fromString(s"<nested deeper than $MaxDepth>")
       else
@@ -42,9 +50,13 @@ final class Masking(showPersonalData: Boolean) {
     masked(depth = 1)(value)
   }
 
+  def payload(value: Json, alsoHide: Set[String] = Set.empty): String =
+    if (showContents) json(value, alsoHide).noSpaces else "<hidden>"
+
   def body(contentType: Option[String], value: String): String = {
     val mediaType = contentType.fold("")(_.takeWhile(_ != ';').trim.toLowerCase)
     if (value.isEmpty) value
+    else if (!showContents) s"<hidden, ${value.length} chars>"
     else if (isBinary(mediaType, value)) s"<${if (mediaType.isEmpty) "binary" else mediaType}>"
     else if (mediaType == "application/x-www-form-urlencoded") query(value)
     else
@@ -85,7 +97,7 @@ final class Masking(showPersonalData: Boolean) {
 
   def reason(failure: DecodingFailure, alsoHide: Set[String] = Set.empty): String = {
     val keys     = failure.history.collect { case CursorOp.DownField(key) => key; case CursorOp.Field(key) => key }
-    val isHidden = keys.exists(hides(_, alsoHide))
+    val isHidden = !showContents || keys.exists(hides(_, alsoHide))
     failure.reason match {
       case MissingField                                                         => failure.message
       case WrongTypeExpectation(expected, value) if isHidden && !isEmpty(value) => s"wrong type, expecting $expected"
@@ -127,11 +139,14 @@ final class Masking(showPersonalData: Boolean) {
 }
 
 object Masking {
-  final case class Config(showPersonalData: Boolean) derives ConfigReader
+  final case class Config(showPersonalData: Boolean, showContents: Boolean) derives ConfigReader
 
   val default: Masking = new Masking(showPersonalData = false)
 
-  val secret: Set[String] = SensitiveNames.words ++ Set("pin", "pin code", "recovery code", "backup code", "card number", "connection string")
+  def apply(config: Config): Masking = new Masking(config.showPersonalData, config.showContents)
+
+  val secret: Set[String] =
+    SensitiveNames.words ++ Set("pin", "pin code", "recovery code", "backup code", "passcode", "totp", "card number", "connection string")
 
   val personal: Set[String] = Set(
     "email",
@@ -148,10 +163,14 @@ object Masking {
     "picture",
     "birth date",
     "date of birth",
+    "dob",
     "birthday",
     "street",
     "postal address",
     "home address",
+    "shipping address",
+    "billing address",
+    "delivery address",
     "postcode",
     "postal code",
     "zip code",
@@ -164,11 +183,13 @@ object Masking {
     "access control allow credentials",
     "auth provider",
     "authorization endpoint",
+    "billing address id",
     "cache creation input tokens",
     "cache read input tokens",
     "cached tokens",
     "completion tokens",
     "completion tokens details",
+    "delivery address id",
     "email notifications",
     "email verified",
     "flag key",
@@ -187,6 +208,7 @@ object Masking {
     "reasoning tokens",
     "sec ch ua mobile",
     "session count",
+    "shipping address id",
     "sort key",
     "storage key",
     "targeting key",
@@ -207,7 +229,8 @@ object Masking {
 
   private val shownNames: Set[String]          = shown.map(normalized)
   private val secretNames: String => Boolean   = SensitiveNames.matching(secret)
-  private val personalNames: String => Boolean = SensitiveNames.matching(personal, suffixes = Set.empty)
+  private val personalNames: String => Boolean =
+    SensitiveNames.matching(personal ++ personal.filter(_.endsWith("s")).map(_ + "es"), suffixes = Set.empty)
 
   private val emailAddress = {
     val character  = """[^\s@"'<>(),;:=/]"""

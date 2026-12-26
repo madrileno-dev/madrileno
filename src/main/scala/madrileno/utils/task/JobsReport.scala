@@ -86,7 +86,7 @@ object JobsReport {
       else JobHealth.Healthy
 
     def queued(row: TaskRow): QueuedJob = {
-      val shown = masking.json(row.taskData, maskedFields.getOrElse(row.taskName, Set.empty)).noSpaces
+      val shown = masking.payload(row.taskData, maskedFields.getOrElse(row.taskName, Set.empty))
       QueuedJob(
         task = s"${row.taskName}/${row.taskInstance}",
         health = health(row),

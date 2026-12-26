@@ -59,15 +59,15 @@ object PgTransactor {
   private val pgNotify: Query[(String, String), Unit] =
     sql"SELECT pg_notify($text, ${text.redacted})".query(void).withQuerySummary("NOTIFY")
 
-  def resource(pgConfig: PgConfig)(using TracerProvider[IO], MeterProvider[IO]): Resource[IO, PgTransactor] =
+  def resource(pgConfig: PgConfig, sqlValues: RedactionStrategy)(using TracerProvider[IO], MeterProvider[IO]): Resource[IO, PgTransactor] =
     for {
       tracer  <- Resource.eval(TracerProvider[IO].get("madrileno.utils.db.transactor"))
-      pool    <- builder(pgConfig).pooled(pgConfig.max)
+      pool    <- builder(pgConfig, sqlValues).pooled(pgConfig.max)
       giveUps <- Supervisor[IO](await = true)
     } yield new PgTransactor(
       bounded(pool, pgConfig.acquireTimeout, tracer, giveUps),
       pgConfig.idleInTransactionTimeout,
-      builder(pgConfig).withReadTimeout(pgConfig.readTimeout.min(newConnectionReadTimeout)).single
+      builder(pgConfig, sqlValues).withReadTimeout(pgConfig.readTimeout.min(newConnectionReadTimeout)).single
     )
 
   private[transactor] def bounded[A](
@@ -97,7 +97,7 @@ object PgTransactor {
 
   private val newConnectionReadTimeout = 2.seconds
 
-  private def builder(pgConfig: PgConfig)(using TracerProvider[IO], MeterProvider[IO]): Session.Builder[IO] =
+  private def builder(pgConfig: PgConfig, sqlValues: RedactionStrategy)(using TracerProvider[IO], MeterProvider[IO]): Session.Builder[IO] =
     Session
       .Builder[IO]
       .withHost(pgConfig.host)
@@ -115,7 +115,7 @@ object PgTransactor {
       .withQueryCacheSize(pgConfig.queryCache)
       .withParseCacheSize(pgConfig.parseCache)
       .withReadTimeout(pgConfig.readTimeout)
-      .withRedactionStrategy(RedactionStrategy.OptIn)
+      .withRedactionStrategy(sqlValues)
       .withTelemetryConfig(PgTelemetry.config)
       .withSocketOptions(Session.DefaultSocketOptions)
 }

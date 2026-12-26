@@ -61,7 +61,7 @@ object EventBusRuntime {
     override def publish(event: E): IO[Unit] = {
       val payload = codec.encode(event)
       tc.tracer.currentSpanOrNoop.flatMap(
-        _.addEvent("event_bus.publish", Attribute("channel", name), Attribute("payload", tc.masking.json(payload).noSpaces))
+        _.addEvent("event_bus.publish", Attribute("channel", name), Attribute("payload", tc.masking.payload(payload)))
       ) *> transactor.notify(identifier, payload.noSpaces)
     }
 

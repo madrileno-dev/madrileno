@@ -159,6 +159,7 @@ class SchedulerTracingSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
         readable   <- executionOf(queued, "readable")
         unreadable <- executionOf(outdated, "unreadable")
         dev        <- executionOf(outdated, "dev", new Masking(showPersonalData = true))
+        strict     <- executionOf(outdated, "strict", new Masking(showPersonalData = false, showContents = false))
       } yield {
         List(readable, unreadable).map(shownOn) shouldBe List.fill(2)(
           Some(json("""{"imageId":"i-1","spec":"Thumb","email":"REDACTED","body":"REDACTED"}"""))
@@ -167,6 +168,9 @@ class SchedulerTracingSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
         unreadable.getEvents.asScala.map(_.getName) should contain("exception")
         unreadable.getStatus.getDescription should include("at .body")
         everythingOn(unreadable) should (not include "reset-token" and not include "ann@example.com")
+        RecordingTracer.stringAttribute(strict, "task.payload") shouldBe Some("<hidden>")
+        strict.getStatus.getDescription should include("at .body")
+        everythingOn(strict) should not include "Thumb"
       }
     }
 
