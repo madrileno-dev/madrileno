@@ -47,13 +47,15 @@ Some data must not be in a log at all, such as health records. `LOG_SHOW_CONTENT
 - the bodies of requests, responses and partner calls: `body=<hidden>`
 - task, outbox and event bus payloads, on spans and `/admin/jobs`: `<hidden>`
 - SQL values, on spans and in the errors of statements that fail while they run: `?`
-- the value in the reason why a body or a payload can't be read, which still says where: `at .amount: wrong type, expecting number`
+- the value in the reason why a partner's body or a payload can't be read, which still says where: `at .amount: wrong type, expecting number`
+
+A refused request keeps the `type` of its answer, as in `400 Bad Request … body=<hidden> (rejection:static-validation-failed)`. The switch doesn't change what the client gets.
 
 Methods, URLs, headers, statuses, timings, SQL text, ids on log lines and errors stay, masked as before. It is one switch for all channels, since `LOG_LEVEL=INFO` drops only the log lines: SQL values and payloads are on spans.
 
-Mark the columns that hold such data `.redacted` as well. Skunk ignores the switch in one case: a statement that Postgres rejects before it runs, as it does for a text with a NUL character. That error quotes every value of the statement, except those of `.redacted` columns.
+Mark the columns that hold such data `.redacted` as well. Skunk ignores the switch when Postgres rejects a statement before it runs, as it does for a text with a NUL character or a parameter that it can't convert (`$1::jsonb`). That error quotes every value of the statement, except those of `.redacted` columns.
 
-What neither covers: URLs and queries, log lines and exceptions you write yourself, and the errors of Postgres and Skunk that quote a stored row or key, [listed below](#what-still-gets-through). So validate before you write, and don't leave it to a `NOT NULL` or `CHECK` constraint.
+What neither covers: URLs and queries, log lines and exceptions you write yourself, and the errors of Postgres and Skunk that quote a row, a key or a value, [listed below](#what-still-gets-through). So validate before you write, and don't leave it to a `NOT NULL` or `CHECK` constraint.
 
 ## Finding a person's mails
 
@@ -67,7 +69,7 @@ printf %s 'ann@example.com' | openssl dgst -sha256 -hmac "$FINGERPRINT_SECRET"
 
 - A secret or a personal field under a name that isn't on its list. A bare `name` isn't: products, flags, tasks and segments use it. Neither is a bare `address`, since `ipAddress` contains it, or `number`: a card sent as `{"card": {"number": "…"}}` is shown, while `cardNumber` is masked.
 - Free text that people type. Email addresses inside it are masked; names are not, and neither is an address that the log limit cuts before its `@`.
-- Postgres quotes values in its own error texts: the whole row when a `NOT NULL` or `CHECK` constraint rejects it (`Failing row contains (…)`), and the value a unique index already has (`Key (email)=(…) already exists`). Skunk puts that text into the exception and onto its span before the app sees it.
+- Postgres quotes values in its own error texts: the whole row when a `NOT NULL` or `CHECK` constraint rejects it (`Failing row contains (…)`), the value a unique index already has (`Key (email)=(…) already exists`) or a foreign key doesn't find, and a value it can't convert or parse. Skunk puts that text into the exception and onto its span before the app sees it.
 - A row that Skunk can't decode: its exception shows the first 15 characters of every column of that row, `.redacted` ones included.
 - A secret that text shows without its name in one of those forms: a bare token in a sentence, `<input name="password" value="…">`, XML inside a JSON string, or what follows a comma, or inside a message a space, in an unquoted value.
 - A secret in a URL path, or in a URL that is itself a parameter (`?redirect=https%3A%2F%2F…%3Ftoken%3D…`).

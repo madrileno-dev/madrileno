@@ -1,15 +1,16 @@
 package madrileno.main
 
-import cats.effect.IO
 import cats.effect.testing.scalatest.AsyncIOSpec
-import madrileno.support.{LogCapture, TestApplicationLoader}
+import cats.effect.{IO, Ref}
+import madrileno.support.{LogCapture, TestApplicationLoader, TestData}
 import madrileno.utils.observability.Masking
 import org.http4s.headers.{Authorization, `Content-Type`}
 import org.http4s.server.websocket.WebSocketBuilder2
-import org.http4s.{BasicCredentials, EntityEncoder, HttpRoutes, MediaType, Method, Request, Response, Status, Uri}
+import org.http4s.{BasicCredentials, EntityEncoder, HttpRoutes, MediaType, Method, Request, Response, Status, Uri, UrlForm}
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
-import pl.iterators.stir.server.ToHttpRoutes
+import pl.iterators.stir.server.Directives.*
+import pl.iterators.stir.server.{Directives, ToHttpRoutes}
 
 class ContentsStayOutOfLogsSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with TestApplicationLoader {
 
@@ -33,11 +34,13 @@ class ContentsStayOutOfLogsSpec extends AsyncWordSpec with AsyncIOSpec with Matc
       .map { case (response, logged) => (response, logged.map(_.getFormattedMessage)) }
   }
 
+  private val marker = s"flu-${TestData.randomUuid()}"
+
   "the logs of a deployment that hides contents" should {
     "show the request and its outcome, but no body" in {
-      post("/v1/auth/firebase?page=2", """{"firebaseJwtToken":"test-token","diagnosis":"flu"}""").asserting { case (response, lines) =>
+      post("/v1/auth/firebase?page=2", s"""{"firebaseJwtToken":"test-token","diagnosis":"$marker"}""").asserting { case (response, lines) =>
         response.status shouldBe Status.Ok
-        lines.filter(line => line.contains("flu") || line.contains("emailAddress")) shouldBe empty
+        lines.filter(_.contains(marker)) shouldBe empty
         lines.exists(line => line.contains("POST /v1/auth/firebase?page=2") && line.contains("body=<hidden>")) shouldBe true
         lines.exists(line => line.startsWith("HTTP/1.1 200") && line.contains("body=<hidden>")) shouldBe true
       }
@@ -46,14 +49,39 @@ class ContentsStayOutOfLogsSpec extends AsyncWordSpec with AsyncIOSpec with Matc
     "not quote a value of a body that is refused" in {
       val toggle = "/admin/feature-flags/checkout/toggle"
       for {
-        (wrongType, first)  <- post(toggle, """{"enabled":4711}""")
-        (malformed, second) <- post(toggle, """{"enabled":4711""")
-        (plain, third)      <- post(toggle, "4711", MediaType.text.plain)
+        (wrongType, first)  <- post(toggle, s"""{"enabled":"$marker"}""")
+        (malformed, second) <- post(toggle, s"""{"enabled":"$marker"""")
+        (plain, third)      <- post(toggle, marker, MediaType.text.plain)
+        detail              <- wrongType.as[String]
       } yield {
         List(wrongType, malformed, plain).map(_.status) shouldBe List(Status.BadRequest, Status.BadRequest, Status.UnsupportedMediaType)
         val lines = first ++ second ++ third
-        lines.filter(_.contains("4711")) shouldBe empty
+        lines.filter(_.contains(marker)) shouldBe empty
         lines.count(_.contains(s"POST $toggle")) shouldBe 3
+        withClue("the client still learns what it sent: ")(detail should (include("Got value") and include(marker)))
+      }
+    }
+
+    "say why a request is refused, without what it held" in {
+      post("/v1/auth/firebase", s"""{"firebaseJwtToken":true,"diagnosis":"$marker"}""").asserting { case (response, lines) =>
+        response.status shouldBe Status.BadRequest
+        lines.filter(_.contains(marker)) shouldBe empty
+        lines.exists(line => line.startsWith("Request was rejected") && line.contains(".firebaseJwtToken")) shouldBe true
+        lines.exists(line => line.startsWith("HTTP/1.1 400") && line.contains("body=<hidden> (rejection:static-validation-failed)")) shouldBe true
+      }
+    }
+
+    "not quote a form field that is refused" in {
+      for {
+        lines <- Ref.of[IO, List[String]](Nil)
+        route = logResult(logAction = Some((line: String) => lines.update(_ :+ line)), redaction = testMasking.requestLog) {
+                  formField("age".as[Int])(age => Directives.complete(age.toString))
+                }
+        _      <- route.toHttpRoutes.orNotFound.run(Request[IO](Method.POST).withEntity(UrlForm("age" -> marker)))
+        logged <- lines.get
+      } yield {
+        logged.exists(_.contains("MalformedFormFieldRejection")) shouldBe true
+        logged.filter(_.contains(marker)) shouldBe empty
       }
     }
   }

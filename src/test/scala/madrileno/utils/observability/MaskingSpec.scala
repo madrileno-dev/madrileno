@@ -399,6 +399,10 @@ class MaskingSpec extends AnyWordSpec with Matchers {
         "at .count: the value is masked"
     }
 
+    "still tell the client what is wrong with a value it sent" in {
+      json("""{"count":7}""").as[Map[String, String]].left.map(strict.reason(_)) shouldBe Left("Got value '7' with wrong type, expecting string")
+    }
+
     "hide every SQL value" in {
       strict.sqlValues shouldBe RedactionStrategy.All
       masking.sqlValues shouldBe RedactionStrategy.OptIn

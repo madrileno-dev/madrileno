@@ -4,7 +4,7 @@ import cats.effect.IO
 import io.circe.DecodingFailure.Reason.{MissingField, WrongTypeExpectation}
 import io.circe.parser.parse
 import io.circe.{CursorOp, DecodingFailure, Json, ParsingFailure}
-import org.http4s.{MediaType, Query, Uri}
+import org.http4s.{MediaType, Query, Response, Uri}
 import pl.iterators.stir.server.directives.{BodyRedactor, LogRedaction, LoggedBody, SensitiveNames, UriRedactor}
 import pureconfig.ConfigReader
 import skunk.RedactionStrategy
@@ -15,7 +15,7 @@ final class Masking(showPersonalData: Boolean, showContents: Boolean = true) {
   val requestLog: LogRedaction = {
     val masked = LogRedaction.default.withNames(hides)
     if (showContents) masked.withBodyRedactor(BodyRedactor.eval(body => IO(completeJson(body)), prefixSafe = true))
-    else masked.withBodyRedactor(BodyRedactor.hidden).hideRejectionValues
+    else masked.withBodyRedactor(BodyRedactor.eval(body => IO(BodyRedactor.Hidden(refusalType(body))))).hideRejectionValues
   }
 
   val sqlValues: RedactionStrategy = if (showContents) RedactionStrategy.OptIn else RedactionStrategy.All
@@ -90,14 +90,21 @@ final class Masking(showPersonalData: Boolean, showContents: Boolean = true) {
         case other                   => other
       }
       val path = if (history.isEmpty) "the top level" else CursorOp.opsToPath(history)
-      s"at $path: ${reason(failure, alsoHide)}"
+      s"at $path: ${reason(failure, alsoHide, isHidden = !showContents || isNamed(failure, alsoHide))}"
     case _: ParsingFailure => "invalid JSON"
     case other             => text(other.toString)
   }
 
-  def reason(failure: DecodingFailure, alsoHide: Set[String] = Set.empty): String = {
-    val keys     = failure.history.collect { case CursorOp.DownField(key) => key; case CursorOp.Field(key) => key }
-    val isHidden = !showContents || keys.exists(hides(_, alsoHide))
+  def reason(failure: DecodingFailure): String = reason(failure, Set.empty, isHidden = isNamed(failure, Set.empty))
+
+  private def isNamed(failure: DecodingFailure, alsoHide: Set[String]): Boolean =
+    failure.history.collect { case CursorOp.DownField(key) => key; case CursorOp.Field(key) => key }.exists(hides(_, alsoHide))
+
+  private def reason(
+    failure: DecodingFailure,
+    alsoHide: Set[String],
+    isHidden: Boolean
+  ): String =
     failure.reason match {
       case MissingField                                                         => failure.message
       case WrongTypeExpectation(expected, value) if isHidden && !isEmpty(value) => s"wrong type, expecting $expected"
@@ -105,11 +112,15 @@ final class Masking(showPersonalData: Boolean, showContents: Boolean = true) {
       case _ if isHidden                         => "the value is masked"
       case _                                     => text(failure.message)
     }
-  }
 
   private def hides(name: String, alsoHide: Set[String]): Boolean = hides(name) || alsoHide(name)
 
   private val namedValues = new NamedValues(hides)
+
+  private def refusalType(body: LoggedBody): Option[String] = body.message match {
+    case response: Response[?] if response.status.code >= 400 => parse(body.text).toOption.flatMap(_.hcursor.get[String]("type").toOption)
+    case _                                                    => None
+  }
 
   private def completeJson(body: LoggedBody): BodyRedactor.Outcome =
     Option
