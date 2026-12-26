@@ -31,15 +31,15 @@ import org.http4s.server.websocket.WebSocketBuilder2
 import org.http4s.{EntityEncoder, Headers, HttpRoutes, MediaType, Response, Status}
 import org.typelevel.otel4s.Attribute
 import pl.iterators.baklava.http4s.routes.BaklavaRoutes
-import pl.iterators.stir.server.Route
 import pl.iterators.stir.server.directives.{CredentialsHelper, RouteDirectives}
+import pl.iterators.stir.server.{Directive, Directive0, Route}
 import pureconfig.*
 import pureconfig.error.ConfigReaderException
 import pureconfig.module.ip4s.*
 import sttp.capabilities.fs2.Fs2Streams
-import sttp.client4.logging.{LogConfig, LogLevel, Logger, LoggingBackend}
+import sttp.client4.WebSocketStreamBackend
+import sttp.client4.logging.LoggingBackend
 import sttp.client4.opentelemetry.OpenTelemetryMetricsBackend
-import sttp.client4.{WebSocketStreamBackend, logging}
 
 import java.io.File
 import java.net.URI
@@ -95,6 +95,7 @@ class ApplicationLoader(
   override lazy val outboxConfig: OutboxConfig = config.at("outbox").loadOrThrow[OutboxConfig]
   lazy val readinessConfig: ReadinessConfig    = ReadinessConfig()
   lazy val telemetryContext: TelemetryContext  = summon[TelemetryContext]
+  lazy val fingerprinter: Fingerprinter        = new Fingerprinter(config.at("logging").loadOrThrow[Fingerprinter.Config])
   lazy val supervisor: Supervisor[IO]          = summon[Supervisor[IO]]
   lazy val secureRandom: SecureRandom[IO]      = summon[SecureRandom[IO]]
   lazy val mailContext: MailContext            = MailContext(httpConfig.baseUrl)
@@ -102,7 +103,7 @@ class ApplicationLoader(
 
   protected lazy val mailerConfig: MailerConfig = config.at("mailer").loadOrThrow[MailerConfig]
   private lazy val mailSender: MailSender       = MailSender.fromConfig(mailerConfig)
-  lazy val mailer: Mailer                       = new Mailer(mailSender, schedulerClient, mailContext)
+  lazy val mailer: Mailer                       = new Mailer(mailSender, schedulerClient, mailContext, fingerprinter)
 
   private lazy val baklavaHttpRoutes: HttpRoutes[IO] = BaklavaRoutes.routes()
   private val baklavaPathSegments: Set[String]       = Set("openapi", "swagger", "swagger-ui", "docs")
@@ -152,57 +153,43 @@ class ApplicationLoader(
 
   override def oneTimeTasks: List[OneTimeTask[?]] = super.oneTimeTasks :+ mailer.sendMailTask
 
-  private lazy val httpClientLogger: logging.Logger[IO] = new Logger[IO] {
-    override def apply(
-      level: LogLevel,
-      message: => String,
-      throwable: Option[Throwable],
-      context: Map[String, Any]
-    ): IO[Unit] = {
-      val contextMapped = context.view.mapValues(_.toString).toMap
-      level match {
-        case LogLevel.Trace => throwable.fold(logger.trace(contextMapped)(message))(logger.trace(contextMapped, _)(message))
-        case LogLevel.Debug => throwable.fold(logger.debug(contextMapped)(message))(logger.debug(contextMapped, _)(message))
-        case LogLevel.Info  => throwable.fold(logger.info(contextMapped)(message))(logger.info(contextMapped, _)(message))
-        case LogLevel.Warn  => throwable.fold(logger.warn(contextMapped)(message))(logger.warn(contextMapped, _)(message))
-        case LogLevel.Error => throwable.fold(logger.error(contextMapped)(message))(logger.error(contextMapped, _)(message))
-      }
-    }
-  }
-
   lazy val httpClient: WebSocketStreamBackend[IO, Fs2Streams[IO]] =
     OpenTelemetryTracingBackend(
       OpenTelemetryMetricsBackend(
-        LoggingBackend(httpBackend, httpClientLogger, LogConfig.Default.copy(logRequestBody = true, logResponseBody = true)),
+        LoggingBackend(httpBackend, new OutboundLog(logActionLevel), includeTimings = true, logResponseBody = true),
         telemetryContext.underlying
       )
     )
 
   private lazy val logActionLevel: Int = config.at("logging.loglevel-request-response").loadOrThrow[Int]
 
-  private def logActionFor(ctx: Map[String, String]): String => IO[Unit] = logActionLevel match {
-    case 4 => logger.debug(ctx)(_)
-    case 3 => logger.info(ctx)(_)
-    case 2 => logger.warn(ctx)(_)
-    case 1 => logger.error(ctx)(_)
-    case _ => _ => IO.unit
-  }
+  private def logActionFor(ctx: Map[String, String])(line: String): IO[Unit] =
+    logAt(logActionLevel, ctx)(telemetryContext.masking.text(line))
+
+  private def logResponse(ctx: Map[String, String]): Directive0 =
+    logResult(logAction = Some(logActionFor(ctx)), redaction = telemetryContext.masking.requestLog)
+
+  private def withLogFields(fields: Map[String, String]): Directive0 =
+    Directive(inner => ctx => telemetryContext.fields.scope(fields)(inner(())(ctx)))
 
   def routes(ws: WebSocketBuilder2[IO]): Route = {
     onSuccess(traceFields) { initialCtx =>
-      val logAction = logActionFor(initialCtx)
-      logRequest(logAction = Some(logAction)) {
-        handleExceptions(exceptionHandler(logResult(logAction = Some(logAction)))) {
-          handleRejections(rejectionHandler(logResult(logAction = Some(logAction)))) {
+      logRequest(logAction = Some(logActionFor(initialCtx)), redaction = telemetryContext.masking.requestLog) {
+        handleExceptions(exceptionHandler(logResponse(initialCtx))) {
+          handleRejections(rejectionHandler(logResponse(initialCtx))) {
             apiVersionPrefix {
               authenticateOrRejectWithChallenge(userAuthenticator) { auth =>
-                handleExceptions(exceptionHandler(logResult(logAction = Some(logAction)))) {
-                  handleRejections(rejectionHandler(logResult(logAction = Some(logAction)))) {
-                    onSuccess(telemetryContext.tracer.currentSpanOrNoop.flatMap(_.addAttribute(Attribute("app.user.id", auth.userId.toString)))) {
-                      logResult(logAction = Some(logAction)) {
-                        onSuccess(telemetryContext.tracer.propagate(Headers.empty)) { newHeaders =>
-                          mapResponseHeaders(_ ++ newHeaders) {
-                            route(auth) ~ route ~ wsRoutes(auth, ws) ~ wsRoutes(ws)
+                val userFields      = Map("user_id" -> auth.userId.toString)
+                val logUserResponse = logResponse(initialCtx ++ userFields)
+                withLogFields(userFields) {
+                  handleExceptions(exceptionHandler(logUserResponse)) {
+                    handleRejections(rejectionHandler(logUserResponse)) {
+                      onSuccess(telemetryContext.tracer.currentSpanOrNoop.flatMap(_.addAttribute(Attribute("app.user.id", auth.userId.toString)))) {
+                        logUserResponse {
+                          onSuccess(telemetryContext.tracer.propagate(Headers.empty)) { newHeaders =>
+                            mapResponseHeaders(_ ++ newHeaders) {
+                              route(auth) ~ route ~ wsRoutes(auth, ws) ~ wsRoutes(ws)
+                            }
                           }
                         }
                       }
@@ -210,7 +197,7 @@ class ApplicationLoader(
                   }
                 }
               } ~
-                logResult(logAction = Some(logAction)) {
+                logResponse(initialCtx) {
                   onSuccess(telemetryContext.tracer.propagate(Headers.empty)) { newHeaders =>
                     mapResponseHeaders(_ ++ newHeaders) {
                       route ~ wsRoutes(ws)

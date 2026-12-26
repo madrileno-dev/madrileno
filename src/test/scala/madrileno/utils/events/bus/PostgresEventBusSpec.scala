@@ -6,10 +6,10 @@ import cats.effect.{IO, Ref, Resource}
 import cats.syntax.all.*
 import fs2.Stream
 import io.opentelemetry.api.OpenTelemetry
-import madrileno.support.{TestData, TestTransactor}
+import madrileno.support.{LogCapture, RecordingTracer, TestData, TestTransactor}
 import madrileno.utils.db.transactor.{DB, DBInTransaction, NoOpenSession, Transactor}
 import madrileno.utils.events.EventCodec
-import madrileno.utils.observability.TelemetryContext
+import madrileno.utils.observability.{LogFields, Masking, TelemetryContext}
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
 import org.typelevel.otel4s.metrics.Meter
@@ -23,6 +23,11 @@ class PostgresEventBusSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
   private given TelemetryContext = TelemetryContext(Meter.noop[IO], Tracer.noop[IO], OpenTelemetry.noop())
 
   private final case class Sample(id: Int, name: String) derives EventCodec
+  private final case class Contact(
+    id: Int,
+    email: String,
+    phone: String)
+      derives EventCodec
 
   // Unique per-test channel names so concurrent test runs against the same Postgres can't cross-talk.
   private def channel(prefix: String): String = s"${prefix}_${TestData.randomUuid().toString.replace("-", "_")}"
@@ -45,6 +50,27 @@ class PostgresEventBusSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
             } yield got shouldBe Sample(1, "hello")
           }
           .timeout(testTimeout)
+      }
+    }
+
+    "show what was published on the span of the publisher, without personal data" in {
+      Supervisor[IO].use { sup =>
+        given Supervisor[IO] = sup
+        val name             = channel("eventbus_span_test")
+        RecordingTracer.create.flatMap { recorder =>
+          tracedTransactor(recorder.tracerProvider)
+            .use { traced =>
+              given TelemetryContext = recorder.context
+              val bus                = EventBusRuntime.postgres(traced).topic[Contact](name, maxQueued = 64)
+              recorder.context.tracer.span("request").surround(bus.publish(Contact(7, "ann@example.com", "555-0100"))) *> recorder.spans
+            }
+            .asserting { spans =>
+              val texts = spans.map(RecordingTracer.text)
+              texts.filter(text => text.contains("ann@") || text.contains("555-0100")) shouldBe empty
+              texts.filter(_.contains("""{"id":7,"email":"REDACTED","phone":"REDACTED"}""")) should have size 1
+              spans.filter(_.getName == "NOTIFY").map(RecordingTracer.stringAttribute(_, "db.query.parameter.0")) shouldBe List(Some(name))
+            }
+        }
       }
     }
 
@@ -93,23 +119,82 @@ class PostgresEventBusResilienceSpec extends AsyncWordSpec with AsyncIOSpec with
   }
 
   "EventBusRuntime.postgres" should {
-    "skip a notification it cannot decode and keep delivering later events" in {
+    "not log as the user whose request subscribed first" in {
+      Supervisor[IO].use { sup =>
+        LogFields.create.flatMap { fields =>
+          given Supervisor[IO]   = sup
+          given TelemetryContext = TelemetryContext(Meter.noop[IO], Tracer.noop[IO], OpenTelemetry.noop(), fields = fields)
+          val name               = channel("eventbus_user_test")
+          val identifier         = Identifier.fromValue(name).toOption.getOrElse(fail(s"bad channel $name"))
+          val bus                = EventBusRuntime.postgres(transactor).topic[Sample](name, maxQueued = 64)
+          LogCapture
+            .during(fields.scope(Map("user_id" -> "u1"))(bus.subscribeAwait.use { stream =>
+              stream.take(1).compile.lastOrError.start.flatMap { sub =>
+                transactor.notify(identifier, "this is not json") *> bus.publish(Sample(1, "done")) *> sub.joinWithNever
+              }
+            }))
+            .timeout(testTimeout)
+            .asserting { case (_, logged) =>
+              logged.filter(_.getFormattedMessage.contains(name)).map(line => Option(line.getMDCPropertyMap.get("user_id"))) shouldBe List(None)
+            }
+        }
+      }
+    }
+
+    "skip a notification it cannot decode, say why, and keep delivering later events" in {
       Supervisor[IO].use { sup =>
         given Supervisor[IO] = sup
         val name             = channel("eventbus_undecodable_test")
         val identifier       = Identifier.fromValue(name).toOption.getOrElse(fail(s"bad channel $name"))
         val bus              = EventBusRuntime.postgres(transactor).topic[Sample](name, maxQueued = 64)
-        bus.subscribeAwait
-          .use { stream =>
+        LogCapture
+          .during(bus.subscribeAwait.use { stream =>
             for {
               sub <- stream.take(1).compile.lastOrError.start
               _   <- transactor.notify(identifier, "this is not json")
-              _   <- transactor.notify(identifier, """{"id":"wrong type","name":1}""")
+              _   <- transactor.notify(identifier, """{"id":7,"name":["Ann"],"email":"ann@example.com"}""")
               _   <- bus.publish(Sample(3, "after-garbage"))
               got <- sub.joinWithNever
-            } yield got shouldBe Sample(3, "after-garbage")
-          }
+            } yield got
+          })
           .timeout(testTimeout)
+          .asserting { case (got, logged) =>
+            got shouldBe Sample(3, "after-garbage")
+            logged.map(_.getFormattedMessage).filter(_.contains(name)) shouldBe List(
+              s"Failed to decode a notification on $name: invalid JSON, payload this is not json",
+              s"""Failed to decode a notification on $name: at .name: Got value '["Ann"]' with wrong type, expecting string, payload {"id":7,"name":["Ann"],"email":"REDACTED"}"""
+            )
+          }
+      }
+    }
+
+    "show no payload on the span of the publisher or in the log when contents are hidden" in {
+      Supervisor[IO].use { sup =>
+        RecordingTracer.create.flatMap { recorder =>
+          given Supervisor[IO]   = sup
+          given TelemetryContext = recorder.context.copy(masking = new Masking(showPersonalData = false, showContents = false))
+          val name               = channel("eventbus_hidden_test")
+          val identifier         = Identifier.fromValue(name).toOption.getOrElse(fail(s"bad channel $name"))
+          val bus                = EventBusRuntime.postgres(transactor).topic[Sample](name, maxQueued = 64)
+          LogCapture
+            .during(bus.subscribeAwait.use { stream =>
+              for {
+                sub <- stream.take(1).compile.lastOrError.start
+                _   <- transactor.notify(identifier, """{"id":7,"name":["Zofia"]}""")
+                _   <- recorder.context.tracer.span("publisher").surround(bus.publish(Sample(3, "Zofia")))
+                _   <- sub.joinWithNever
+              } yield ()
+            })
+            .product(recorder.spans)
+            .timeout(testTimeout)
+            .asserting { case ((_, logged), spans) =>
+              logged.map(_.getFormattedMessage).filter(_.contains(name)) shouldBe List(
+                s"Failed to decode a notification on $name: at .name: wrong type, expecting string, payload <hidden, 25 chars>"
+              )
+              val published = spans.map(RecordingTracer.text).mkString
+              published should (include("event_bus.publish") and include("<hidden>") and not include "Zofia")
+            }
+        }
       }
     }
 

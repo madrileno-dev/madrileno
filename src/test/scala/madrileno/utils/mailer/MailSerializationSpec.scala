@@ -4,7 +4,7 @@ import cats.effect.IO
 import cats.effect.std.UUIDGen
 import cats.effect.testing.scalatest.AsyncIOSpec
 import io.opentelemetry.api.OpenTelemetry
-import madrileno.support.TestTransactor
+import madrileno.support.{LogCapture, TestGivens, TestTransactor}
 import madrileno.utils.observability.TelemetryContext
 import madrileno.utils.task.*
 import org.scalatest.matchers.should.Matchers
@@ -29,7 +29,7 @@ class MailSerializationSpec extends AsyncWordSpec with AsyncIOSpec with Matchers
   private lazy val scheduler = Scheduler(transactor, SchedulerConfig(pollingInterval = 1.second))
   private lazy val client    = scheduler.client
   private lazy val context   = MailContext(baseUrl = URI("https://example.com"))
-  private lazy val mailer    = new Mailer(capturingSender, client, context)
+  private lazy val mailer    = new Mailer(capturingSender, client, context, TestGivens.fingerprinter)
 
   "Mail serialization round-trip through scheduler" should {
     "preserve HTML email content" in {
@@ -68,6 +68,24 @@ class MailSerializationSpec extends AsyncWordSpec with AsyncIOSpec with Matchers
               h should include("https://example.com")
             case other => fail(s"Expected Html, got $other")
           }
+        }
+    }
+  }
+
+  "The log line of a mail" should {
+    "tell which mail went to whom without an address or the subject" in {
+      val mail = SerializedMail(
+        to = List("Ann@Example.com"),
+        subject = "Reset your password",
+        body = SerializedMailBody.Text("reset-token"),
+        cc = List(" bob@example.com"),
+        bcc = List("eve@example.com")
+      )
+      LogCapture
+        .during(mailer.sendMailTask.execution(mailer.sendMailTask.instance("mail-7", mail)))
+        .asserting { case (_, logged) =>
+          val recipients = List("ann@example.com", "bob@example.com", "eve@example.com").map(TestGivens.fingerprinter(_).value).mkString(", ")
+          logged.map(_.getFormattedMessage).filter(_.contains("mail-7")) shouldBe List(s"Sending mail-7 to $recipients")
         }
     }
   }

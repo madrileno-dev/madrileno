@@ -5,6 +5,8 @@
     </encoder>
   </appender>
 
+  <appender name="Capture" class="madrileno.support.LogCapture" />
+
   <!-- Silence noisy infrastructure -->
   <logger name="org.testcontainers" level="WARN" />
   <logger name="com.github.dockerjava" level="WARN" />
@@ -14,5 +16,6 @@
 
   <root level="DEBUG">
     <appender-ref ref="Console" />
+    <appender-ref ref="Capture" />
   </root>
 </configuration>

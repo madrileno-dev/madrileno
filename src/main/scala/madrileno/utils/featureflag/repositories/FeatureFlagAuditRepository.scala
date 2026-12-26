@@ -40,8 +40,8 @@ private[repositories] object AuditRowTable extends Table[AuditRow]("feature_flag
   val flagKey: Column[FlagKey]            = column("flag_key", text.as[FlagKey])
   val actor: Column[Actor]                = column("actor", text.as[Actor])
   val action: Column[AuditAction]         = column("action", text.asEnum[AuditAction])
-  val before: Column[Option[FeatureFlag]] = column("before_snapshot", jsonb[FeatureFlag].opt)
-  val after: Column[Option[FeatureFlag]]  = column("after_snapshot", jsonb[FeatureFlag].opt)
+  val before: Column[Option[FeatureFlag]] = column("before_snapshot", jsonb[FeatureFlag].redacted.opt)
+  val after: Column[Option[FeatureFlag]]  = column("after_snapshot", jsonb[FeatureFlag].redacted.opt)
   val createdAt: Column[Instant]          = column("created_at", timestamptz.asInstant)
 
   def mapping: (List[Column[?]], Codec[AuditRow]) =

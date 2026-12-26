@@ -2,12 +2,9 @@ package madrileno.auth.routers
 
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
-import ch.qos.logback.classic.LoggerContext
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import madrileno.auth.domain.FirebaseJwt
 import madrileno.auth.routers.dto.{AuthWithFirebaseRequest, AuthWithRefreshTokenRequest, AuthenticatedResponse}
-import madrileno.support.TestApplicationLoader
+import madrileno.support.{LogCapture, TestApplicationLoader}
 import madrileno.utils.json.JsonProtocol.*
 import org.http4s.headers.{Authorization, `Content-Type`}
 import org.http4s.server.websocket.WebSocketBuilder2
@@ -15,10 +12,7 @@ import org.http4s.{AuthScheme, Credentials, EntityEncoder, HttpRoutes, MediaType
 import org.scalatest.Assertion
 import org.scalatest.funspec.AnyFunSpec
 import org.scalatest.matchers.should.Matchers
-import org.slf4j.{Logger, LoggerFactory}
 import pl.iterators.stir.server.ToHttpRoutes
-
-import scala.jdk.CollectionConverters.*
 
 class SecretsStayOutOfLogsSpec extends AnyFunSpec with Matchers with TestApplicationLoader {
 
@@ -77,6 +71,29 @@ class SecretsStayOutOfLogsSpec extends AnyFunSpec with Matchers with TestApplica
     }
   }
 
+  describe("a request body that can't be decoded") {
+    it("is answered and logged with the place and the reason, without its values") {
+      val secret = "rt_live_0123456789"
+      val bodies = List(
+        s"""{"fullName":"Ann Lee","password":"hunter2","token":"$secret"}""",
+        s"""{"fullName":"Ann Lee","password":"hunter2","refreshToken":{"value":"$secret"}}"""
+      )
+      val (responses, logged) = capturingLogs {
+        bodies.map { body =>
+          val response = postRaw("/v1/auth/refresh-token", body)
+          (response.status, response.bodyText.compile.string.unsafeRunSync())
+        }
+      }
+
+      responses.map(_._1).distinct shouldBe List(Status.BadRequest)
+      responses.map(_._2).zip(List("Missing required field", "wrong type, expecting string")).foreach { case (response, reason) =>
+        response should (include("refreshToken") and include(reason) and not include secret)
+      }
+      logged.exists(line => line.contains("rejected") && line.contains(".refreshToken")) shouldBe true
+      List(secret, "hunter2", "Ann Lee").foreach(assertAbsent(logged, _))
+    }
+  }
+
   private def assertAbsent(logged: List[String], secret: String): Assertion =
     withClue(s"log lines containing a credential:\n${logged.filter(_.contains(secret)).mkString("\n")}\n") {
       logged.exists(_.contains(secret)) shouldBe false
@@ -110,19 +127,5 @@ class SecretsStayOutOfLogsSpec extends AnyFunSpec with Matchers with TestApplica
   }
 
   private def capturingLogs[A](body: => A): (A, List[String]) =
-    LoggerFactory.getILoggerFactory match {
-      case context: LoggerContext =>
-        val root     = context.getLogger(Logger.ROOT_LOGGER_NAME)
-        val appender = new ListAppender[ILoggingEvent]
-        appender.start()
-        root.addAppender(appender)
-        try {
-          val result = body
-          (result, appender.synchronized(appender.list.asScala.toList).map(_.getFormattedMessage))
-        } finally {
-          root.detachAppender(appender)
-          appender.stop()
-        }
-      case other => fail(s"expected logback, found ${other.getClass.getName}")
-    }
+    LogCapture.during(IO.blocking(body)).map { case (result, logged) => (result, logged.map(_.getFormattedMessage)) }.unsafeRunSync()
 }

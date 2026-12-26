@@ -10,12 +10,16 @@ The integration is wired once in `Main` and threaded through the rest of the app
 final case class TelemetryContext(
   meter: Meter[IO],
   tracer: Tracer[IO],
-  underlying: OpenTelemetry
+  underlying: OpenTelemetry,
+  masking: Masking,
+  fields: LogFields
 )
 ```
 
 - `tracer` and `meter` are otel4s wrappers — cats-effect-friendly, `IO`-typed APIs over the Java SDK. Use these from application code.
 - `underlying` is the raw Java SDK. Used when interop demands it (the http4s server middleware and the logback appender both want a Java `OpenTelemetry`).
+- `masking` decides what logs, spans and admin pages may show. See [masking.md](masking.md).
+- `fields` holds the fields that every log line in a scope carries, such as `user_id`. See [Who a line is about](#who-a-line-is-about).
 
 `Main` constructs one `TelemetryContext` from `OtelJava.autoConfigured[IO]()` and makes it a `given` for the rest of the wiring. Modules accept it the same way they accept any other capability:
 
@@ -27,6 +31,12 @@ trait AuctionModule {
 ```
 
 Any class that needs spans, meters, or trace-aware logging takes `(using TelemetryContext)` — `LoggingSupport`, `BaseRouter.error`, `Handlers`' exception/rejection paths, `OpenTelemetryTracingBackend`, all of them.
+
+## What telemetry shows
+
+> Show everything except secrets and listed personal fields. Always say who, by user id.
+
+Logs, spans, error texts and `/admin/jobs` follow this one rule. [masking.md](masking.md) has the lists, what each channel shows, how to add a field and what still gets through.
 
 ## What's instrumented automatically
 
@@ -60,7 +70,7 @@ Use the same pattern when you want a request-wide attribute on the active span �
 Every log line includes the active trace context — `trace_id` / `span_id` / `trace_flags` — via logback's MDC:
 
 ```
-%d{"yyyy-MM-dd HH:mm:ss.SSS"} %-5level %thread %logger{36} - [trace_id=%X{trace_id:--} span_id=%X{span_id:--} trace_flags=%X{trace_flags:--}] %msg%n
+%d{"yyyy-MM-dd HH:mm:ss.SSS"} %-5level %thread %logger{36} - [trace_id=%X{trace_id:--} span_id=%X{span_id:--} trace_flags=%X{trace_flags:--} user_id=%X{user_id:--}] %msg%n
 ```
 
 These are the field names the OTel Logs Data Model defines as the canonical correlation keys, so OpenObserve / Grafana / Datadog / Honeycomb auto-link logs to traces without extra configuration. (The W3C `traceparent` header is the wire format for HTTP propagation — different shape, different audience; we keep that one for outbound HTTP response headers, see below.) The `:--` is logback's default-value syntax — lines logged outside any trace context render `trace_id=-` instead of an empty `trace_id=`.
@@ -91,18 +101,25 @@ Three knock-on effects:
 
 For outbound HTTP, the `traceparent` W3C header is still injected via `tracer.propagate(Headers.empty)` (see `ApplicationLoader.routes`) so downstream services can resume the trace.
 
+### Who a line is about
+
+`ApplicationLoader.routes` runs the authenticated part of the route tree in `telemetryContext.fields.scope(Map("user_id" -> …))`. `LoggingSupport.logger` adds the fields of the current scope to the MDC, so services and repositories don't log the user themselves: every line after the sign-in check has `user_id=…`, down to the response line. The request line of a request without a body comes before that check; find it by `trace_id`. Lines of signed-out requests, tasks and background loops have `user_id=-`; a task that works on behalf of a user should say which one in its message.
+
+Use `fields.scope` for anything else that a whole unit of work shares, such as a tenant. A scope replaces the fields of the one around it.
+
 There's a non-tracing variant for callers who don't have a `TelemetryContext`: `loggerWithoutTracing`. Use it sparingly — anything in a request path or task should have the context.
 
 ## Postgres query telemetry
 
 `PgTelemetry.config` in `utils/db/transactor` builds the Skunk `TelemetryConfig` the pool uses. The choices it makes:
 
-- **One span per statement.** Skunk's protocol spans (parse, bind, execute, read, decode) are off. A query shows up as a single `CLIENT` span under the request that ran it, with `db.query.text` holding the parameterised SQL (`$1`, `$2`, not values). Skunk only records the text of a statement that has bind parameters; for the rest (`count`, `list`, `SELECT version()`) the analyzer passes the text through, but only when it recognised the statement as a `SELECT`/`INSERT`/`UPDATE`/`DELETE`. That is safe because every `#${…}` interpolation in the codebase splices a table or column name, never a value — keep it that way, or the text of that statement ends up in the trace store. Transaction control (`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`) and `LISTEN` are named by their keyword, so the cost of a transaction is visible in the trace. Anything else gets neither a name nor text. Skunk's pool runs `UNLISTEN *` and `RESET ALL` every time a session is returned; `PgTransactor` releases sessions inside `tracer.noopScope`, so that housekeeping never shows up as spans (it still counts in the duration histogram). `PgTransactor.notify` sends the payload through a parameterised `pg_notify` rather than skunk's `NOTIFY` literal, so an event payload is a bind parameter: absent by default, present only with parameter capture on. Pool spans are off too.
+- **One span per statement.** Skunk's protocol spans (parse, bind, execute, read, decode) are off. A query shows up as a single `CLIENT` span under the request that ran it, with `db.query.text` holding the parameterised SQL (`$1`, `$2`, not values). Skunk only records the text of a statement that has bind parameters; for the rest (`count`, `list`, `SELECT version()`) the analyzer passes the text through, but only when it recognised the statement as a `SELECT`/`INSERT`/`UPDATE`/`DELETE`. That is safe because every `#${…}` interpolation in the codebase splices a table or column name, never a value — keep it that way, or the text of that statement ends up in the trace store. Transaction control (`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`) and `LISTEN` are named by their keyword, so the cost of a transaction is visible in the trace. Anything else gets neither a name nor text. Skunk's pool runs `UNLISTEN *` and `RESET ALL` every time a session is returned; `PgTransactor` releases sessions inside `tracer.noopScope`, so that housekeeping never shows up as spans (it still counts in the duration histogram). `PgTransactor.notify` sends the payload through a parameterised `pg_notify` rather than skunk's `NOTIFY` literal, so an event payload is a bind parameter like any other. Pool spans are off too.
 - **Spans are named `VERB table`.** `QuerySummary` derives a low-cardinality summary from the SQL — `SELECT task`, `UPDATE refresh_token`, `INSERT outbox` — and Skunk uses it as the span name and as `db.query.summary`. Because the summary is also the dimension on `db.client.operation.duration`, you get a per-query latency histogram without naming anything by hand. A CTE is named after its final statement; a statement the regex can't place keeps Skunk's generic label. For a hot query that deserves its own name, call `.withQuerySummary("...")` on the `Query` or `Command` — the scheduler's pick query does this (`scheduler.pick`), and an explicit summary always wins over the derived one.
-- **Parameter values are off by default.** `pg.telemetry.capture-parameters` (env `PG_TELEMETRY_CAPTURE_PARAMETERS`) turns on `db.query.parameter.*` attributes on the span. That is what you want in dev when chasing a slow query — the span then carries everything needed to replay it with `EXPLAIN ANALYZE`. Leave it off wherever the trace store is shared: parameters include user IDs, emails and whatever else the request bound. Codecs marked `.redacted` are excluded even when capture is on; the refresh-token secret hash, the sealed successor secret and the scheduler's `task_data` are marked. Mark any new codec that carries a credential the same way. The mark also counts when a statement fails: Skunk's error lists the bound values whatever this setting says, and that text goes to the log and onto the span, with `?` for a redacted value.
+- **Bound values are on the span,** as `db.query.parameter.0` and so on, so a slow query can be replayed with `EXPLAIN ANALYZE` from its span alone. They are also in the text of a failed statement's error. `LOG_SHOW_CONTENTS=false` [leaves them out](masking.md#leaving-contents-out). Columns marked `.redacted` show `?` in both places; [masking.md](masking.md#adding-a-field) says which columns need the mark. The filters in `SqlPredicate` use the column's own codec, `like` included, so searching a masked column doesn't show what was searched for. In hand-written SQL, bind with `${XTable.column.c}` rather than `$text` for the same reason.
 - **The idle scheduler poll is silent.** `Scheduler` runs its `pickAndMark` query inside `tracer.noopScope`, so an idle instance does not emit a root trace every polling interval. Task executions start after that scope ends, so a picked task still gets its `scheduler.execute` root span with its own queries and heartbeat updates underneath. Metrics are unaffected by tracer scope — `scheduler.pick` still shows up in the duration histogram, which is where you would notice the task table bloating.
 - **The readiness check is silent too.** `HealthCheckService.readinessLifecycle` runs its Postgres probe every 2 seconds inside `tracer.noopScope`, for the same reason. The probe from `/admin/health-check` runs under that request's span and is traced as usual.
-- **Task payloads are sanitized by default.** `task.payload` on a `scheduler.execute` span shows the shape of the payload, not its contents: `SanitizedJson` keeps field names, UUIDs, timestamps and booleans, and replaces everything else, as in `{"to":["<string 15>"],"body":{"Text":{"text":"<string 340>"}}}`. A new field is therefore safe without marking it, unless it holds a secret that is itself a UUID: UUIDs stay so that a span can be matched to a row. A payload the task can't read is shown the same way, next to the error that names the place it stopped at. If the payload's encoder throws, the task still runs and the attribute holds only the exception type, as in `<encoder threw java.lang.IllegalStateException>`. Object keys that don't look like field names are replaced too, but one that does, such as a username, stays: don't key a payload by personal data. `scheduler.capture-payloads` (env `SCHEDULER_CAPTURE_PAYLOADS`) puts the full payload on the span instead; `.env.sample` turns it on for dev. Leave it off wherever the trace store is shared: a queued mail is its recipients and its whole body. With it off, the real payload is in the row in `scheduled_task` until the task completes, and the start of it on `/admin/jobs.html` while the row is running, failing, overdue or orphaned.
+- **Task payloads are on the execution span.** `task.payload` on a `scheduler.execute` span is the payload as JSON, without secrets, personal data and the task's `maskedFields`, as in `{"to":"REDACTED","subject":"REDACTED",…}` for a mail. A payload the task can't read is shown the same way, next to the error that names the place it stopped at. If the payload's encoder throws, the task still runs and the attribute holds only the exception type, as in `<encoder threw java.lang.IllegalStateException>`. The full payload is in the row in `scheduled_task` until the task completes.
+- **Event payloads are shown the same way.** An outbox delivery adds `outbox.event_type` and `outbox.payload` to its `scheduler.execute` span, and `EventBus.publish` adds an `event_bus.publish` event with the channel and the payload to the span that publishes.
 - **Task executions link back to the request that scheduled them.** `SchedulerClient` stamps the current span context onto the task row as a W3C `traceparent` (`trace_parent` column), and `scheduler.execute` adds it as a span link. The execution stays its own root trace, since it runs minutes or retries later, but the trace view can jump from the request to every task it enqueued and back. A task scheduled from inside another task, or re-enqueued by the recovery pass, links to that execution or `outbox.recover` span instead, so chains of work stay navigable. Only rows scheduled outside any span, such as startup registrations, carry no link.
 - **Maintenance passes are named.** The outbox recovery pass runs under an `outbox.recover` root span carrying `outbox.opened` and `outbox.reenqueued`, and the scheduler's sweep for stale executions and rows of unregistered tasks under `scheduler.sweep` carrying `scheduler.revived` and `scheduler.unresolved_deleted`. Both run on a timer and are usually no-ops, so a bare `SELECT outbox_delivery` root would tell you nothing; the parent span says why the queries ran and whether the pass found anything.
 
@@ -161,30 +178,21 @@ The pattern is naive but fits the project's path conventions. If you start using
 
 ## Request and response log lines
 
-`logRequest` / `logResult` in `ApplicationLoader.routes` write one line per request and one per response at `logging.loglevel-request-response` (default `DEBUG`), bodies included. http4s-stir redacts each line before it reaches the logger, using its default policy (`LogRedaction.default`): header, query, JSON and form values under conventional names (`jwt`, `*Token`, `*Secret`, `password`, `authorization`, …) render as `REDACTED`, multipart and binary bodies render as their size, and a JSON body cut at the log limit is closed at the last well-formed point so what is logged is still JSON, with the masking applied before the cut. The names cover everything this template sends: `firebaseJwtToken`, `idToken`, `refreshToken`, the `jwt` + `refreshToken` response, and `Authorization`. `SecretsStayOutOfLogsSpec` runs the real route tree at debug level and fails if an issued or presented credential shows up in any line, including when the cut lands in the middle of one. Add names with `LogRedaction.default.addNames(...)` if a new route carries a secret under a name the default list does not match. Value rules (`redactBodyValues(f)`, a transform over every logged value, for things like card numbers) are different: with one configured, a truncated body is hidden instead of shown, unless the rule is added with `prefixSafe = true`, which is the author's statement that running `f` on a cut-off prefix cannot leak.
+`logRequest` / `logResult` in `ApplicationLoader.routes` write one line per request and one per response at `logging.loglevel-request-response` (default 4, `DEBUG`), bodies included. Each line is masked by the rules of [masking.md](masking.md) before it reaches the logger: header, query, JSON and form values under a listed name render as `REDACTED`, and multipart and binary bodies render as their size. A JSON body cut at the log limit is closed at the last well-formed point, with the masking applied before the cut.
 
-## Header and query redaction
+`SecretsStayOutOfLogsSpec` and `PersonalDataStaysOutOfLogsSpec` run the real route tree at debug level and fail when a credential, a name or an email shows up in any line, including when the cut lands in the middle of one.
 
-`ServerMiddleware` by default doesn't capture request/response headers or query strings. The build opts in:
+## Headers and query on spans
 
-```scala
-ServerSpanDataProvider
-  .openTelemetry(redactor)
-  .withRouteClassifier(routeClassifier)
-  .optIntoClientPort
-  .optIntoHttpRequestHeaders(HeaderRedactor.default)
-  .optIntoHttpResponseHeaders(HeaderRedactor.default)
-```
-
-`HeaderRedactor.default` ships with a sensible deny-list (Authorization, Cookie, Set-Cookie, etc.). The query/path redactor is `NeverRedact` — fine for an internal API where paths don't carry secrets. If you start putting tokens in URLs (don't, but if you must), implement a custom `QueryRedactor`.
+`Main.spanData` tells `ServerMiddleware` to put the path, the query and the headers of each request on its span. Paths and queries go through `Masking`. Headers go through http4s's allow-list of harmless headers, without `From`, `Referer` and `Location`, which can hold an address or a URL with a token in it.
 
 ## Logback config
 
 `logback.xml` has three appenders:
 
-- **Console** — `trace_id` / `span_id` / `trace_flags` in the pattern; what you read during dev.
+- **Console** — `trace_id` / `span_id` / `trace_flags` / `user_id` in the pattern; what you read during dev.
 - **File** — `logs/madrileno.log`, rolling daily / 64MB / 28 days. Local debugging only; production should rely on the OTLP shipping path instead.
-- **OpenTelemetry** — `OpenTelemetryAppender` from `opentelemetry-logback-appender-1.0`. `<mdcAttributesIncluded>*</mdcAttributesIncluded>` so MDC keys (the three trace fields, plus anything else callers stash) become OTLP log attributes; `<captureExperimentalAttributes>true</captureExperimentalAttributes>` adds thread name, logger name, and similar metadata.
+- **OpenTelemetry** — `OpenTelemetryAppender` from `opentelemetry-logback-appender-1.0`. `<mdcAttributesIncluded>*</mdcAttributesIncluded>` so MDC keys (the three trace fields, `user_id`, plus anything else callers stash) become OTLP log attributes; `<captureExperimentalAttributes>true</captureExperimentalAttributes>` adds thread name, logger name, and similar metadata.
 
 Root level defaults to `DEBUG`, override with `LOG_LEVEL` (env). Per-logger overrides go in `<logger name="..." level="..."/>` — there's a `WARN` for `org.apache.hc` to silence Apache HttpClient noise.
 
@@ -278,7 +286,9 @@ Cost: writing the hprof is `IO.blocking` (synchronous JNI write that streams the
 
 ## Outbound-HTTP request/response logging
 
-Separate from the OTel layer: sttp's `LoggingBackend` is also wired into the shared `httpClient`. It writes each request and response to the project logger using the configured level (`logging.loglevel-request-response` in `application.conf`, default 4 = `DEBUG`). With `logRequestBody = true, logResponseBody = true`, you get the full body in dev — invaluable for debugging gateway integrations. Drop the level (or set request/response body to `false`) before shipping to production unless you really want every JSON payload in your logs.
+sttp's `LoggingBackend` in the shared `httpClient` writes through `OutboundLog`: one line per request and one per answer, with the method, URL, status, duration, headers and body, masked like everything else. Both lines have the level in `logging.loglevel-request-response`, whatever the status: a 404 from a partner is an answer, and the gateway decides whether it is a problem. A call that gets no answer at all is one warning with the exception. Bodies that aren't text appear as their type, as in `<image/png>`.
+
+To leave out the bodies or headers of one call, for example a download, set sttp's `loggingOptions` on the request.
 
 ## Configuration
 

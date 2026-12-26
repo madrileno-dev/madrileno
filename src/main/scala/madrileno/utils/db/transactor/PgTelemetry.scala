@@ -1,14 +1,6 @@
 package madrileno.utils.db.transactor
 
-import pureconfig.*
-import pureconfig.generic.semiauto.deriveReader
 import skunk.telemetry.{QueryAnalyzer, QueryCaptureConfig, TelemetryConfig}
-
-final case class PgTelemetryConfig(captureParameters: Boolean = false)
-
-object PgTelemetryConfig {
-  given ConfigReader[PgTelemetryConfig] = deriveReader[PgTelemetryConfig]
-}
 
 object PgTelemetry {
   val analyzer: QueryAnalyzer = QueryAnalyzer { sql =>
@@ -17,14 +9,10 @@ object PgTelemetry {
     }
   }
 
-  def config(telemetry: PgTelemetryConfig): TelemetryConfig = {
-    val parameters =
-      if (telemetry.captureParameters) QueryCaptureConfig.QueryParametersPolicy.All
-      else QueryCaptureConfig.QueryParametersPolicy.None
+  val config: TelemetryConfig =
     TelemetryConfig.default
       .withProtocolSpans(TelemetryConfig.ProtocolSpans.Disabled)
       .withPoolSpans(TelemetryConfig.PoolSpans.Disabled)
-      .withCaptureQuery(QueryCaptureConfig.recommended.withQueryParametersPolicy(parameters))
+      .withCaptureQuery(QueryCaptureConfig.recommended.withQueryParametersPolicy(QueryCaptureConfig.QueryParametersPolicy.All))
       .withQueryAnalyzer(analyzer)
-  }
 }

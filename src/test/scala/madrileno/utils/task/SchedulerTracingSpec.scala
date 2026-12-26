@@ -2,10 +2,11 @@ package madrileno.utils.task
 
 import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.{Clock, IO, Ref}
-import cats.syntax.all.*
-import io.circe.Encoder
+import io.circe.parser.parse
+import io.circe.{Encoder, Json}
 import io.opentelemetry.sdk.trace.data.SpanData
 import madrileno.support.{RecordingTracer, TestTransactor}
+import madrileno.utils.observability.Masking
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
 import skunk.*
@@ -46,6 +47,8 @@ class SchedulerTracingSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
     }
 
   private def everythingOn(span: SpanData): String = span.getAttributes.toString + span.getEvents.toString + span.getStatus.toString
+
+  private def json(text: String): Json = parse(text).fold(throw _, identity)
 
   "Scheduler tracing" should {
     "keep a payload out of the error and the span of a statement the database rejects" in {
@@ -132,35 +135,42 @@ class SchedulerTracingSpec extends AsyncWordSpec with AsyncIOSpec with Matchers 
       }
     }
 
-    "sanitize the payload on the execution span unless payload capture is on, also when it can't be read" in {
-      val queued   = Task.oneTime(TaskDescriptor[Map[String, Map[String, String]]]("test-sanitized"))(_ => IO.unit)
-      val outdated = Task.oneTime(TaskDescriptor[Map[String, Map[String, Int]]]("test-sanitized"))(_ => IO.unit)
+    "show the payload on the execution span without masked fields, also when it can't be read" in {
+      val payload  = json("""{"imageId":"i-1","spec":"Thumb","email":"ann@example.com","body":["reset-token"]}""")
+      val queued   = Task.oneTime(TaskDescriptor[Json]("test-masked", maskedFields = Set("body")))(_ => IO.unit)
+      val outdated = Task.oneTime(TaskDescriptor[Map[String, String]]("test-masked", maskedFields = Set("body")))(_ => IO.unit)
 
       def executionOf(
         registered: OneTimeTask[?],
         instance: String,
-        schedulerConfig: SchedulerConfig = config
+        masking: Masking = Masking.default
       ): IO[SpanData] =
         RecordingTracer.create.flatMap { recorder =>
           tracedTransactor(recorder.tracerProvider).use { tx =>
-            val scheduler = Scheduler(tx, schedulerConfig)(using Clock[IO], recorder.context)
-            tx.inSession(scheduler.client.schedule(queued.instance(instance, Map("body" -> Map("ann@example.com" -> "reset-token"))))) *>
-              scheduler.run(oneTimeTasks = List(registered)).surround(awaitSpan(recorder, "scheduler.execute test-sanitized"))
+            val scheduler = Scheduler(tx, config)(using Clock[IO], recorder.context.copy(masking = masking))
+            tx.inSession(scheduler.client.schedule(queued.instance(instance, payload))) *>
+              scheduler.run(oneTimeTasks = List(registered)).surround(awaitSpan(recorder, "scheduler.execute test-masked"))
           }
         }
+
+      def shownOn(span: SpanData): Option[Json] = RecordingTracer.stringAttribute(span, "task.payload").flatMap(parse(_).toOption)
 
       for {
         readable   <- executionOf(queued, "readable")
         unreadable <- executionOf(outdated, "unreadable")
-        captured   <- List(queued, outdated).traverse(executionOf(_, "captured", config.copy(capturePayloads = true)))
+        dev        <- executionOf(outdated, "dev", new Masking(showPersonalData = true))
+        strict     <- executionOf(outdated, "strict", new Masking(showPersonalData = false, showContents = false))
       } yield {
-        List(readable, unreadable).map(RecordingTracer.stringAttribute(_, "task.payload")) shouldBe List.fill(2)(
-          Some("""{"body":{"<key 1>":"<string 11>"}}""")
+        List(readable, unreadable).map(shownOn) shouldBe List.fill(2)(
+          Some(json("""{"imageId":"i-1","spec":"Thumb","email":"REDACTED","body":"REDACTED"}"""))
         )
-        captured.map(RecordingTracer.stringAttribute(_, "task.payload")) shouldBe List.fill(2)(Some("""{"body":{"ann@example.com":"reset-token"}}"""))
+        shownOn(dev) shouldBe Some(json("""{"imageId":"i-1","spec":"Thumb","email":"ann@example.com","body":"REDACTED"}"""))
         unreadable.getEvents.asScala.map(_.getName) should contain("exception")
-        unreadable.getStatus.getDescription should include(".body.<key>")
+        unreadable.getStatus.getDescription should include("at .body")
         everythingOn(unreadable) should (not include "reset-token" and not include "ann@example.com")
+        RecordingTracer.stringAttribute(strict, "task.payload") shouldBe Some("<hidden>")
+        strict.getStatus.getDescription should include("at .body")
+        everythingOn(strict) should not include "Thumb"
       }
     }
 

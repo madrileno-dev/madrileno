@@ -1,6 +1,8 @@
 package madrileno.utils.json
 
-import org.http4s.circe.{CirceEntityDecoder, CirceEntityEncoder}
+import cats.effect.Concurrent
+import org.http4s.circe.{CirceEntityDecoder, CirceEntityEncoder, CirceInstances}
+import org.http4s.{EntityDecoder, InvalidMessageBodyFailure}
 import pl.iterators.kebs.circe.enums.KebsCirceEnums
 import pl.iterators.kebs.enums.KebsEnum
 import pl.iterators.kebs.instances.{NetInstances, TimeInstances, UtilInstances}
@@ -18,6 +20,8 @@ trait JsonProtocol
   export pl.iterators.kebs.circe.instanceConverterEncoder
   export pl.iterators.kebs.circe.instanceConverterDecoder
 
+  override implicit def circeEntityDecoder[F[_]: Concurrent, A: Decoder]: EntityDecoder[F, A] = JsonProtocol.failingWithoutBody.jsonOf[F, A]
+
   type Encoder[A] = io.circe.Encoder[A]
   val Encoder: io.circe.Encoder.type = io.circe.Encoder
 
@@ -28,4 +32,11 @@ trait JsonProtocol
   val Codec: io.circe.Codec.type = io.circe.Codec
 }
 
-object JsonProtocol extends JsonProtocol
+object JsonProtocol extends JsonProtocol {
+  private val failingWithoutBody: CirceInstances =
+    CirceInstances.builder
+      .withJsonDecodeError((_, failures) =>
+        InvalidMessageBodyFailure(s"Could not decode JSON at ${failures.head.pathToRootString.getOrElse("the top level")}", Some(failures.head))
+      )
+      .build
+}

@@ -15,7 +15,7 @@ private[outbox] object DomainEventTable extends Table[DomainEvent]("domain_event
   val eventType: Column[String]          = column("event_type", text)
   val aggregateType: Column[String]      = column("aggregate_type", text)
   val aggregateId: Column[UUID]          = column("aggregate_id", uuid)
-  val payload: Column[Json]              = column("payload", jsonb)
+  val payload: Column[Json]              = column("payload", jsonb.redacted)
   val occurredAt: Column[Instant]        = column("occurred_at", timestamptz.asInstant)
 
   def mapping: (List[Column[?]], Codec[DomainEvent]) =

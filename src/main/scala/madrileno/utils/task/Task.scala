@@ -7,7 +7,7 @@ import madrileno.utils.db.transactor.DBInTransaction
 import java.time.Instant
 import scala.concurrent.duration.*
 
-final case class TaskDescriptor[A](taskName: String)(using val encoder: Encoder[A], val decoder: Decoder[A])
+final case class TaskDescriptor[A](taskName: String, maskedFields: Set[String] = Set.empty)(using val encoder: Encoder[A], val decoder: Decoder[A])
 
 sealed trait Schedule
 sealed trait Once      extends Schedule

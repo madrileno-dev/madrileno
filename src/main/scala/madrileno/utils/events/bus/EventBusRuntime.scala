@@ -10,6 +10,7 @@ import madrileno.utils.async.Memoize
 import madrileno.utils.db.transactor.Transactor
 import madrileno.utils.events.EventCodec
 import madrileno.utils.observability.{LoggingSupport, TelemetryContext}
+import org.typelevel.otel4s.Attribute
 import skunk.data.Identifier
 
 import scala.concurrent.duration.*
@@ -54,11 +55,15 @@ object EventBusRuntime {
       Ref.unsafe(Deferred.unsafe[IO, Unit])
 
     private val topic: IO[Topic[IO, E]] = Memoize {
-      Topic[IO, E].flatTap(t => supervisor.supervise(listenLoop(t).foreverM))
+      Topic[IO, E].flatTap(t => supervisor.supervise(tc.fields.scope(Map.empty)(listenLoop(t).foreverM)))
     }
 
-    override def publish(event: E): IO[Unit] =
-      transactor.notify(identifier, codec.encode(event).noSpaces)
+    override def publish(event: E): IO[Unit] = {
+      val payload = codec.encode(event)
+      tc.tracer.currentSpanOrNoop.flatMap(
+        _.addEvent("event_bus.publish", Attribute("channel", name), Attribute("payload", tc.masking.payload(payload)))
+      ) *> transactor.notify(identifier, payload.noSpaces)
+    }
 
     override def subscribe: Stream[IO, E] =
       Stream.eval(topic).flatMap(_.subscribe(maxQueued))
@@ -79,7 +84,9 @@ object EventBusRuntime {
               .evalMap { notification =>
                 parser.parse(notification.value).flatMap(codec.decode) match {
                   case Right(event) => sink.publish1(event).void
-                  case Left(err)    => logger.warn(err)(s"Failed to decode notification on $name: ${notification.value}")
+                  case Left(err)    =>
+                    val payload = tc.masking.body(Some("application/json"), notification.value)
+                    logger.warn(s"Failed to decode a notification on $name: ${tc.masking.failure(err)}, payload $payload")
                 }
               }
               .compile

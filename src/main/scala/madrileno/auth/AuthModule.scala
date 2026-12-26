@@ -27,8 +27,8 @@ trait AuthModule extends RouteProvider with AuthRouteProvider with RecurringTask
   val jwtConfig: JwtService.Config                              = config.at("jwt").loadOrThrow[JwtService.Config]
   val authenticationServiceConfig: AuthenticationService.Config =
     config.at("refresh-token").loadOrThrow[AuthenticationService.Config]
-  private val jwtService                   = wire[JwtService]
-  private val fingerprinter: Fingerprinter = new Fingerprinter(config.at("logging").loadOrThrow[Fingerprinter.Config])
+  private val jwtService = wire[JwtService]
+  lazy val fingerprinter: Fingerprinter
   given telemetryContext: TelemetryContext
   given secureRandom: SecureRandom[IO]
   val transactor: Transactor

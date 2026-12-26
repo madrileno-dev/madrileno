@@ -48,7 +48,7 @@ class AuctionAccountCleanupService(
     }
 
   private def publish(event: AuctionEvent): IO[Unit] =
-    eventBus.publish(event).handleErrorWith(t => logger.warn(t)(s"Failed to publish $event"))
+    eventBus.publish(event).handleErrorWith(t => logger.warn(t)(s"Failed to publish ${event.productPrefix} for auction ${event.auctionId}"))
 
   private def notifyBidders(auction: Auction): DBInTransaction[Unit] =
     bidRepository.listByAuction(auction.id).flatMap { bids =>

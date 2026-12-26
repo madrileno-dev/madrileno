@@ -169,26 +169,26 @@ object p {
 
   def like(value: String, caseSensitive: Boolean = true): SqlPredicate[String] = (column: Column[Option[String]]) => {
     if (caseSensitive) {
-      sql"(${column.n} LIKE $text)" (value)
+      sql"(${column.n} LIKE ${column.c})" (Option(value))
     } else {
-      sql"(${column.n} ILIKE $text)" (value)
+      sql"(${column.n} ILIKE ${column.c})" (Option(value))
     }
   }
 
   def notLike(value: String, caseSensitive: Boolean = true): SqlPredicate[String] = (column: Column[Option[String]]) => {
     if (caseSensitive) {
-      sql"(${column.n} NOT LIKE $text)" (value)
+      sql"(${column.n} NOT LIKE ${column.c})" (Option(value))
     } else {
-      sql"(${column.n} NOT ILIKE $text)" (value)
+      sql"(${column.n} NOT ILIKE ${column.c})" (Option(value))
     }
   }
 
   def similarTo(value: String): SqlPredicate[String] = (column: Column[Option[String]]) => {
-    sql"(${column.n} SIMILAR TO $text)" (value)
+    sql"(${column.n} SIMILAR TO ${column.c})" (Option(value))
   }
 
   def notSimilarTo(value: String): SqlPredicate[String] = (column: Column[Option[String]]) => {
-    sql"(${column.n} NOT SIMILAR TO $text)" (value)
+    sql"(${column.n} NOT SIMILAR TO ${column.c})" (Option(value))
   }
 
   def between[A](min: A, max: A): SqlPredicate[A] = (column: Column[Option[A]]) => {

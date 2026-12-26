@@ -2,6 +2,8 @@ package madrileno.support
 
 import cats.effect.IO
 import io.opentelemetry.api.common.AttributeKey
+import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator
+import io.opentelemetry.context.propagation.ContextPropagators
 import io.opentelemetry.sdk.OpenTelemetrySdk
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter
 import io.opentelemetry.sdk.trace.SdkTracerProvider
@@ -31,6 +33,7 @@ object RecordingTracer {
     val sdk      = OpenTelemetrySdk
       .builder()
       .setTracerProvider(SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exporter)).build())
+      .setPropagators(ContextPropagators.create(W3CTraceContextPropagator.getInstance()))
       .build()
     OtelJava.fromJOpenTelemetry[IO](sdk).flatMap { otel =>
       otel.tracerProvider.get("madrileno.test").map { tracer =>
@@ -44,4 +47,8 @@ object RecordingTracer {
 
   def stringAttribute(span: SpanData, key: String): Option[String] =
     Option(span.getAttributes.get(AttributeKey.stringKey(key)))
+
+  def text(span: SpanData): String =
+    (span.getName :: span.getAttributes.toString :: span.getEvents.asScala.toList.map(event => s"${event.getName} ${event.getAttributes}"))
+      .mkString("\n")
 }
