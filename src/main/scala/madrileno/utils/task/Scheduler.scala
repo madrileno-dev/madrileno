@@ -3,7 +3,7 @@ package madrileno.utils.task
 import cats.effect.std.{Semaphore, Supervisor}
 import cats.effect.{Clock, IO, Resource}
 import cats.syntax.all.*
-import madrileno.utils.db.transactor.{DB, DatabaseUnavailable, Transactor}
+import madrileno.utils.db.transactor.{DB, Transactor}
 import madrileno.utils.observability.{LoggingSupport, OutageLog, TelemetryContext}
 import org.typelevel.otel4s.Attribute
 import org.typelevel.otel4s.metrics.{Counter, Meter, UpDownCounter}
@@ -81,11 +81,6 @@ class Scheduler(transactor: Transactor, config: SchedulerConfig = SchedulerConfi
           case false => Right(acquired)
         }
     }
-  }
-
-  private def logFailure(error: Throwable)(message: String): IO[Unit] = error match {
-    case DatabaseUnavailable() => logger.warn(error)(message)
-    case _                     => logger.error(error)(message)
   }
 
   private def heartbeatLoop(repository: SchedulerRepository, task: Task[?]): IO[Unit] = {

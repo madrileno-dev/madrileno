@@ -27,7 +27,7 @@ class OutboxRecovery(
     }
 
   def run: Resource[IO, Unit] =
-    (recoverOnce.handleErrorWith(e => logger.warn(e)("outbox recovery pass failed, trying again with the next one")) *>
+    (recoverOnce.handleErrorWith(e => logFailure(e)("outbox recovery pass failed, trying again with the next one")) *>
       IO.sleep(config.recoveryInterval)).foreverM.background.void
 
   private def missingLedgerRows: IO[Long] =
