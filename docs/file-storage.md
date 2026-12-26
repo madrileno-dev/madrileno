@@ -191,6 +191,7 @@ The `ImagePosition` opaque type still rejects negatives in the domain — the ne
 
 ## Things that catch people out
 
+- **The disk backend adds an extension to every segment of a key.** `images/42` is stored as `images.dir/42.data`, with its content type in `images.dir/42.meta`. That way `images/42` and `images/42/variants/Thumb` can both exist, as they can on S3.
 - **The disk backend writes meta first, data second.** The sidecar `.meta` file holds the rendered `Content-Type`. `get` only returns `Streamed` if both files exist. Failure cases:
   - Crash before meta lands → no files, `get` returns `NotFound`.
   - Crash between meta and data → orphan `.meta`, no data file, `get` returns `NotFound` (the `dataExists` check catches this); a subsequent `put` for the same key overwrites the orphan meta.

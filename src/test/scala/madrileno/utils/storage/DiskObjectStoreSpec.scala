@@ -2,8 +2,9 @@ package madrileno.utils.storage
 
 import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.{IO, Resource}
-import fs2.Stream
+import cats.syntax.all.*
 import fs2.io.file.{Files, Path as FsPath}
+import fs2.{Chunk, Stream}
 import org.http4s.MediaType
 import org.http4s.headers.`Content-Type`
 import org.scalatest.matchers.should.Matchers
@@ -38,16 +39,26 @@ class DiskObjectStoreSpec extends AsyncWordSpec with AsyncIOSpec with Matchers {
       }
     }
 
-    "create nested directories for keys with path segments" in withStore() { (store, root) =>
-      val key = StorageKey("a/b/c/object.bin")
-      for {
-        _      <- store.put(key, plainText, Stream.emits(Array[Byte](1, 2, 3)))
-        exists <- Files[IO].exists(root / "a" / "b" / "c" / "object.bin")
-        meta   <- Files[IO].exists(root / "a" / "b" / "c" / "object.bin.meta")
-      } yield {
-        exists shouldBe true
-        meta shouldBe true
-      }
+    "keep objects whose keys continue or resemble each other apart, whatever comes first" in {
+      val keys =
+        List("images/1", "images/1/variants/Thumb", "images/1.meta", "images/1.data", "images/1.data/x", "images/1.dir", "images/1.dir/x", "images")
+          .map(StorageKey(_))
+      def contentOf(key: StorageKey) = ByteVector(key.render.getBytes("UTF-8"))
+      List(keys, keys.reverse)
+        .traverse { order =>
+          withStore() { (store, _) =>
+            for {
+              _      <- order.traverse_(key => store.put(key, plainText, Stream.chunk(Chunk.byteVector(contentOf(key)))))
+              stored <- order.traverse(store.fetchBytes)
+              _      <- store.delete(StorageKey("images/1"))
+              left   <- order.filterA(key => store.head(key).map(_.isDefined))
+            } yield {
+              stored shouldBe order.map(key => Some(contentOf(key)))
+              left shouldBe order.filterNot(_ == StorageKey("images/1"))
+            }
+          }
+        }
+        .map(_ => succeed)
     }
 
     "answer NotFound for a missing key" in withStore() { (store, _) =>
@@ -56,10 +67,10 @@ class DiskObjectStoreSpec extends AsyncWordSpec with AsyncIOSpec with Matchers {
 
     "answer NotFound when the data file exists but its metadata is missing or unreadable" in withStore() { (store, root) =>
       for {
-        _          <- Stream.emits("orphan".getBytes("UTF-8")).through(Files[IO].writeAll(root / "orphan")).compile.drain
+        _          <- Stream.emits("orphan".getBytes("UTF-8")).through(Files[IO].writeAll(root / "orphan.data")).compile.drain
         noMeta     <- store.get(StorageKey("orphan"), ttl, None)
         noMetaStat <- store.head(StorageKey("orphan"))
-        _          <- Stream.emits("x".getBytes("UTF-8")).through(Files[IO].writeAll(root / "broken")).compile.drain
+        _          <- Stream.emits("x".getBytes("UTF-8")).through(Files[IO].writeAll(root / "broken.data")).compile.drain
         _          <- Stream.emits("not a content type".getBytes("UTF-8")).through(Files[IO].writeAll(root / "broken.meta")).compile.drain
         badMeta    <- store.get(StorageKey("broken"), ttl, None)
       } yield {
@@ -77,7 +88,7 @@ class DiskObjectStoreSpec extends AsyncWordSpec with AsyncIOSpec with Matchers {
         before   <- store.head(key)
         _        <- store.delete(key)
         after    <- store.head(key)
-        dataGone <- Files[IO].exists(root / "stat.txt")
+        dataGone <- Files[IO].exists(root / "stat.txt.data")
         metaGone <- Files[IO].exists(root / "stat.txt.meta")
       } yield {
         before shouldBe Some(ObjectStat(bytes.length.toLong, plainText))
