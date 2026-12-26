@@ -1,6 +1,6 @@
 package madrileno.utils.events.outbox
 
-import cats.effect.{Clock, IO, Resource}
+import cats.effect.{Clock, IO, Ref, Resource}
 import cats.syntax.all.*
 import madrileno.utils.db.transactor.Transactor
 import madrileno.utils.observability.{LoggingSupport, TelemetryContext}
@@ -27,7 +27,7 @@ class OutboxRecovery(
     }
 
   def run: Resource[IO, Unit] =
-    (recoverOnce.handleErrorWith(e => logger.error(e)("outbox recovery pass failed")) *>
+    (recoverOnce.handleErrorWith(e => logFailure(e)("outbox recovery pass failed, trying again with the next one")) *>
       IO.sleep(config.recoveryInterval)).foreverM.background.void
 
   private def missingLedgerRows: IO[Long] =
@@ -50,14 +50,22 @@ class OutboxRecovery(
   private def strandedPendingRows: IO[Long] =
     transactor
       .inSession(deliveryRepository.pendingWithoutTask(OutboxDeliveryTasks.TaskNamePrefix, config.recoveryBatchSize))
-      .flatMap {
-        _.foldMapM { case (eventId, consumer) =>
-          if (dispatcher.consumers.contains(consumer))
+      .flatMap { stranded =>
+        val (registered, unregistered) = stranded.partition { case (_, consumer) => dispatcher.consumers.contains(consumer) }
+        warnOnce(unregistered.map { case (_, consumer) => consumer }.toSet) *>
+          registered.foldMapM { case (eventId, consumer) =>
             transactor.inSession(schedulerClient.schedule(dispatcher.instanceFor(consumer, eventId))).as(1L)
-          else
-            logger.warn(s"pending outbox delivery for unregistered consumer $consumer (event $eventId), leaving for drain").as(0L)
-        }
+          }
       }
+
+  private val reportedConsumers: Ref[IO, Set[String]] = Ref.unsafe(Set.empty)
+
+  private def warnOnce(unregistered: Set[String]): IO[Unit] =
+    reportedConsumers.modify(reported => (reported ++ unregistered, unregistered -- reported)).flatMap { fresh =>
+      logger
+        .warn(s"pending outbox deliveries for unregistered consumers ${fresh.toList.sorted.mkString(", ")}, leaving them for drain")
+        .whenA(fresh.nonEmpty)
+    }
 
   private def report(opened: Long, reenqueued: Long): IO[Unit] =
     if (opened == 0 && reenqueued == 0) IO.unit

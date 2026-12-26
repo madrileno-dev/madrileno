@@ -8,7 +8,7 @@ import io.opentelemetry.instrumentation.logback.appender.v1_0.OpenTelemetryAppen
 import madrileno.utils.cache.CacheRuntime
 import madrileno.utils.config.{AppConfig, Environment}
 import madrileno.utils.db.Migrations
-import madrileno.utils.db.transactor.{PgConfig, PgTransactor}
+import madrileno.utils.db.transactor.{DatabaseUnavailable, PgConfig, PgTransactor}
 import madrileno.utils.events.bus.EventBusRuntime
 import madrileno.utils.http.{Cors, CorsConfig, RateLimiterRuntime}
 import madrileno.utils.lifecycle.releasedWithin
@@ -42,8 +42,10 @@ object Main extends IOApp.Simple with LoggingSupport {
   override protected lazy val runtimeConfig: IORuntimeConfig =
     super.runtimeConfig.copy(shutdownHookTimeout = shutdownHookTimeout(ConfigSource.default))
 
-  override protected[main] def reportFailure(error: Throwable): IO[Unit] =
-    loggerWithoutTracing.error(error)("Unhandled error outside a request or a task")
+  override protected[main] def reportFailure(error: Throwable): IO[Unit] = error match {
+    case DatabaseUnavailable() => loggerWithoutTracing.warn(error)("A background fiber lost its database connection")
+    case _                     => loggerWithoutTracing.error(error)("Unhandled error outside a request or a task")
+  }
 
   private[main] def shutdownHookTimeout(config: ConfigSource): Duration =
     config.at("http.shutdown-timeout").load[FiniteDuration].fold(_ => Duration.Inf, _ + exitAfterDrain - haltHeadroom)

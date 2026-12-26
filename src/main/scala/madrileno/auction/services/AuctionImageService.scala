@@ -46,14 +46,14 @@ class AuctionImageService(
   private def analyze(imageId: AuctionImageId): IO[Unit] = (for {
     image <- transactor
                .inSession(auctionImageRepository.find(imageId))
-               .valueOrF[Unit](logger.warn(s"analyze: image $imageId not found, skipping"))
+               .valueOrF[Unit](logger.info(s"analyze: image $imageId not found, skipping"))
                .ensure(_.analyzedAt.isEmpty, ())
     bytes <- objectStore
                .fetchBytes(image.storageKey)
-               .valueOrF[Unit](logger.warn(s"analyze: bytes missing for $imageId at ${image.storageKey.render}, skipping"))
+               .valueOrF[Unit](missingBytes(image))
     info <- Imaging
               .info(bytes)
-              .valueOrF[Unit](logger.warn(s"analyze: $imageId at ${image.storageKey.render} is not a recognized image, skipping"))
+              .valueOrF[Unit](logger.info(s"analyze: $imageId at ${image.storageKey.render} is not a recognized image, skipping"))
     // has EXIF ⇒ re-encode: bakes in the orientation scrimage applied on decode, strips camera/GPS metadata
     canonical <- (if (info.hasExif) Imaging.convert(bytes, info.format) else IO.pure(bytes)).seal
     _         <- (if (info.hasExif)
@@ -61,7 +61,7 @@ class AuctionImageService(
           else IO.unit).seal
     canonicalInfo <- Imaging
                        .info(canonical)
-                       .valueOrF[Unit](logger.warn(s"analyze: canonical bytes for $imageId no longer recognizable, skipping"))
+                       .valueOrF[Unit](unreadableOutput(s"the re-encoded image $imageId"))
     now <- Clock[IO].realTimeInstant.seal
     _   <- transactor.inTransaction {
            for {
@@ -82,14 +82,14 @@ class AuctionImageService(
   private def generateVariant(imageId: AuctionImageId, spec: VariantSpec): IO[Unit] = (for {
     image <- transactor
                .inSession(auctionImageRepository.find(imageId))
-               .valueOrF[Unit](logger.warn(s"generateVariant: image $imageId not found, skipping"))
+               .valueOrF[Unit](logger.info(s"generateVariant: image $imageId not found, skipping"))
     bytes <- objectStore
                .fetchBytes(image.storageKey)
-               .valueOrF[Unit](logger.warn(s"generateVariant: bytes missing for $imageId at ${image.storageKey.render}, skipping"))
+               .valueOrF[Unit](missingBytes(image))
     rendered <- renderVariant(spec, bytes).seal
     info     <- Imaging
               .info(rendered)
-              .valueOrF[Unit](logger.warn(s"generateVariant: rendered output for ($imageId, $spec) is not recognizable"))
+              .valueOrF[Unit](unreadableOutput(s"the $spec variant of image $imageId"))
     variantId <- IdGenerator.generateId(AuctionImageVariantId).seal
     variantKey = StorageKey(s"auctions/${image.auctionId}/images/$imageId/variants/$spec")
     _   <- objectStore.put(variantKey, contentTypeFor(spec.format), Stream.chunk(Chunk.byteVector(rendered))).void.seal
@@ -106,13 +106,15 @@ class AuctionImageService(
               )
     _ <- transactor
            .inSession(auctionImageRepository.saveVariant(variant))
-           .handleErrorWith(t =>
-             objectStore.delete(variantKey).attempt *>
-               logger.warn(t)(s"generateVariant: insert failed for ($imageId, $spec); cleaned up blob") *>
-               IO.raiseError(t)
-           )
+           .onError { case _ => cleanupAfterFailedPersist(variantKey) }
            .seal
   } yield ()).run
+
+  private def missingBytes(image: AuctionImage): IO[Unit] =
+    IO.raiseError(new IllegalStateException(s"No bytes stored for image ${image.id} at ${image.storageKey.render}"))
+
+  private def unreadableOutput(what: String): IO[Unit] =
+    IO.raiseError(new IllegalStateException(s"Conversion produced something that is not an image for $what"))
 
   private def renderVariant(spec: VariantSpec, bytes: ByteVector): IO[ByteVector] = spec match {
     case VariantSpec.Thumb  => Imaging.cover(bytes, Width(256), Height(256), spec.format)

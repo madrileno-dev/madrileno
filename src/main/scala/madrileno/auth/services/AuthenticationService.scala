@@ -49,9 +49,7 @@ class AuthenticationService(
               .as(AuthenticationResult.ProviderUnreachable)
           case Right(Left(t)) =>
             logger
-              .error(
-                s"Failed to authenticate with $provider (token ${fingerprinter(command.token)}): ${t.getMessage} ${t.getStackTrace.toList.mkString("\n")}"
-              )
+              .info(t)(s"Refused a login with a $provider token (${fingerprinter(command.token)})")
               .as(AuthenticationResult.InvalidToken)
           case Right(Right(verifiedToken)) if verifiedToken.provider != provider =>
             logger
@@ -158,10 +156,10 @@ class AuthenticationService(
                   .as(AuthenticationResult.InvalidToken)
             case Some(refreshToken) =>
               logger
-                .warn(s"Refresh token ${refreshToken.id} ($presented) presented from $client is revoked or expired")
+                .info(s"Refresh token ${refreshToken.id} ($presented) presented from $client is revoked or expired")
                 .as(AuthenticationResult.InvalidToken)
             case None =>
-              logger.warn(s"Unknown refresh token $presented presented from $client").as(AuthenticationResult.InvalidToken)
+              logger.info(s"Unknown refresh token $presented presented from $client").as(AuthenticationResult.InvalidToken)
           }
       }
     }
@@ -206,7 +204,7 @@ class AuthenticationService(
         refreshTokenRepository.lockFamily(command.familyId) *>
           refreshTokenRepository.listActiveByFamily(command.familyId, now).flatMap {
             case Nil =>
-              logger.warn(s"Session ${command.familyId} for user ${command.userId} not found or already inactive").as(false)
+              logger.info(s"Session ${command.familyId} for user ${command.userId} not found or already inactive").as(false)
             case tokens if tokens.exists(_.userId != command.userId) =>
               logger.warn(s"Attempt to revoke session ${command.familyId} by user ${command.userId} who does not own it").as(false)
             case _ =>
@@ -269,7 +267,7 @@ class AuthenticationService(
                 .find(successor.userId)
                 .valueOrF[AuthenticationResult](
                   logger
-                    .warn(s"Refusing to redeliver refresh token ${successor.id} for deleted user ${successor.userId}")
+                    .info(s"Refusing to redeliver refresh token ${successor.id} for deleted user ${successor.userId}")
                     .as(AuthenticationResult.InvalidToken)
                 )
                 .ensure(_.isActive, AuthenticationResult.UserBlocked)
@@ -306,7 +304,7 @@ class AuthenticationService(
       user <-
         userRepository
           .find(userId)
-          .valueOrF[AuthenticationResult](logger.warn(s"Refusing to issue tokens for deleted user $userId").as(AuthenticationResult.InvalidToken))
+          .valueOrF[AuthenticationResult](logger.info(s"Refusing to issue tokens for deleted user $userId").as(AuthenticationResult.InvalidToken))
           .ensure(_.isActive, AuthenticationResult.UserBlocked)
       jwt = jwtService.encode(AuthContext(user), now)
       id     <- IdGenerator.generateId(RefreshTokenId).seal

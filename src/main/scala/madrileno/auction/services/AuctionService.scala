@@ -14,10 +14,11 @@ import madrileno.utils.db.transactor.{DB, DBInTransaction, Transactor}
 import madrileno.utils.events.bus.EventBus
 import madrileno.utils.featureflag.domain.{AttributeName, AttributeValue, EvaluationContext, FlagKey, TargetingKey}
 import madrileno.utils.featureflag.services.FeatureFlagService
+import madrileno.utils.json.JsonProtocol.given
 import madrileno.utils.mailer.{Language, Mailer}
 import madrileno.utils.observability.{LoggingSupport, TelemetryContext}
 import madrileno.utils.pagination.{Cursor, CursorRequest, Page, PageRequest}
-import madrileno.utils.task.{CronExpression, Schedule, Task}
+import madrileno.utils.task.{CronExpression, OneTimeTask, Schedule, SchedulerClient, Task, TaskDescriptor}
 import pl.iterators.sealedmonad.syntax.*
 
 import java.time.Instant
@@ -30,6 +31,7 @@ class AuctionService(
   vivinoGateway: VivinoGateway,
   eventBus: EventBus[AuctionEvent],
   transactor: Transactor,
+  schedulerClient: SchedulerClient,
   mailer: Mailer,
   featureFlagService: FeatureFlagService
 )(using
@@ -192,8 +194,22 @@ class AuctionService(
       }
   }
 
-  val closeExpiredAuctionsTask: Task[Unit] = {
-    def closeOne(auctionId: AuctionId, now: Instant): IO[Unit] = {
+  val closeAuctionTask: OneTimeTask[AuctionId] =
+    Task.oneTime(TaskDescriptor[AuctionId]("close-auction"))(task => closeAuction(task.payload))
+
+  val closeExpiredAuctionsTask: Task[Unit] =
+    Task.recurring("close-expired-auctions", Schedule.Cron(CronExpression.unsafeParse("0 * * ? * *"))) { _ =>
+      Clock[IO].realTimeInstant.flatMap { now =>
+        transactor.inSession {
+          auctionRepository
+            .listExpired(now)
+            .flatMap(_.traverse_(id => schedulerClient.scheduleIfNotExists(closeAuctionTask.instance(id.toString, id))))
+        }
+      }
+    }
+
+  private def closeAuction(auctionId: AuctionId): IO[Unit] =
+    Clock[IO].realTimeInstant.flatMap { now =>
       transactor
         .inTransaction {
           auctionRepository.update(auctionId, _.close(now)).flatMap {
@@ -207,27 +223,8 @@ class AuctionService(
             case _ => IO.pure(None)
           }
         }
-        .flatTap {
-          case Some((auction, winner)) => publish(AuctionEvent.auctionClosed(auction, winner))
-          case None                    => IO.unit
-        }
-        .void
+        .flatMap(_.traverse_ { case (auction, winner) => publish(AuctionEvent.auctionClosed(auction, winner)) })
     }
-
-    Task.recurring("close-expired-auctions", Schedule.Cron(CronExpression.unsafeParse("0 * * ? * *"))) { _ =>
-      for {
-        now     <- Clock[IO].realTimeInstant
-        _       <- logger.info(s"Checking for expired auctions at $now")
-        expired <- transactor.inSession(auctionRepository.listExpired(now))
-        _       <- expired.traverse_ { auctionId =>
-               closeOne(auctionId, now).attempt.flatMap {
-                 case Left(err) => logger.warn(err)(s"Failed to close auction $auctionId — skipping")
-                 case Right(_)  => IO.unit
-               }
-             }
-      } yield ()
-    }
-  }
 
   private def notifyOutbid(
     previousHighest: Option[Bid],

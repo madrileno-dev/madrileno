@@ -66,9 +66,11 @@ final class Masking(showPersonalData: Boolean, showContents: Boolean = true) {
           val lines  = value.linesIterator.map(line => jsonLine(line).toRight(line)).toList
           val isJson = brokenJson.matcher(value).lookingAt()
           if (isJson && lines.exists(_.left.exists(!_.isBlank))) s"<invalid JSON, ${value.length} chars>"
-          else text(namedValues.masked(if (lines.exists(_.isRight)) lines.map(_.merge).mkString("\n") else value))
+          else named(if (lines.exists(_.isRight)) lines.map(_.merge).mkString("\n") else value)
       }
   }
+
+  def named(value: String): String = text(namedValues.masked(value))
 
   def uri(value: Uri): Uri = {
     val byName = maskNames(value)

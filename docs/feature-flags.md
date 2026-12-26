@@ -51,6 +51,8 @@ featureFlagService.evaluateBooleanDetail(FlagKey("new-checkout"), ctx, default =
 
 `evaluateString`, `evaluateInt`, `evaluateJson` (and their `…Detail` siblings) round out the surface. `reason` is one of `Disabled`, `TargetingMatch`, `Split` (a percentage rollout decided the value), `Default`, or `Error`; on `Error`, `errorCode` is `FlagNotFound`, `TypeMismatch`, or `General`.
 
+A fallback to the caller's default doesn't fail anything, so it is easy to miss. Each one counts in `feature_flags.fallbacks{feature_flag.key, error.type}`, where `error.type` is `flag_not_found`, `type_mismatch` or `general`. A missing flag or a wrong type also logs one warning per flag and instance, and again only after the flag has changed. A flag that can't be loaded, because the database is down for example, logs when that starts, every five minutes while it lasts, and when it works again. A flag that is absent on purpose therefore costs one line after each start.
+
 ### Targeting key vs. attributes
 
 `EvaluationContext` has two parts that do different jobs — keep them straight:

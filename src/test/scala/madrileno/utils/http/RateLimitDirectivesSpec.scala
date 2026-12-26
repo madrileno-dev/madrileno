@@ -2,9 +2,11 @@ package madrileno.utils.http
 
 import cats.effect.IO
 import cats.effect.unsafe.IORuntime
+import ch.qos.logback.classic.Level
 import com.comcast.ip4s.*
 import io.opentelemetry.api.OpenTelemetry
-import madrileno.utils.observability.TelemetryContext
+import madrileno.support.{LogCapture, RecordingMeter}
+import madrileno.utils.observability.{Masking, TelemetryContext}
 import org.http4s.{Header, Method, Request, Status, Uri}
 import org.scalatest.funspec.AnyFunSpec
 import org.scalatest.matchers.should.Matchers
@@ -28,7 +30,7 @@ class RateLimitDirectivesSpec extends AnyFunSpec with Matchers {
   private def trusting(proxy: String): RateLimiterRuntime =
     RateLimiterRuntime.scaffeine(trustedProxies = List(Cidr.fromString(proxy).get))
 
-  private def routesFor(runtime: RateLimiterRuntime): Route = {
+  private def routesFor(runtime: RateLimiterRuntime)(using TelemetryContext): Route = {
     val router = routerWith(runtime)
     import router.*
     (get & path("hello") & pathEndOrSingleSlash) {
@@ -67,6 +69,65 @@ class RateLimitDirectivesSpec extends AnyFunSpec with Matchers {
       val limited = hit(routes)
       limited.status shouldBe Status.TooManyRequests
       limited.headers.get(CIString("Retry-After")).map(_.head.value) shouldBe Some("60")
+    }
+
+    it("counts every rejection and logs the caller once per window") {
+      val meter       = RecordingMeter.create.unsafeRunSync()
+      val routes      = routesFor(RateLimiterRuntime.scaffeine())(using meter.context)
+      val (_, logged) = LogCapture.during(IO((1 to 6).foreach(_ => hit(routes, remote = Some("203.0.113.7"))))).unsafeRunSync()
+
+      logged.filter(_.getFormattedMessage.contains("203.0.113.7")).map(line => (line.getLevel, line.getFormattedMessage)) shouldBe
+        List((Level.INFO, "Rate limit test: 203.0.113.7 made more than 3 requests in 1 minute, answering 429"))
+      meter.counts("rate_limit.rejected").unsafeRunSync() shouldBe Map(Map("limiter" -> "test") -> 3L)
+    }
+
+    it("keeps a secret that a limit is keyed on out of the log") {
+      val router = routerWith(RateLimiterRuntime.scaffeine())
+      import router.*
+      val routes: Route = (get & path("hello") & pathEndOrSingleSlash) {
+        rateLimited("by-key", to = 1, within = 1.minute, by = byHeader("X-Api-Key")) {
+          complete(router.Ok -> "ok")
+        }
+      }
+      val (_, logged) = LogCapture.during(IO((1 to 2).foreach(_ => hit(routes, Some("X-Api-Key" -> "k-31415926"))))).unsafeRunSync()
+      val lines       = logged.map(_.getFormattedMessage)
+
+      lines.count(_.startsWith("Rate limit by-key")) shouldBe 1
+      lines.filter(_.contains("k-31415926")) shouldBe empty
+    }
+
+    it("names the user that a limit is keyed on") {
+      val router = routerWith(RateLimiterRuntime.scaffeine())
+      import router.*
+      val routes: Route = (get & path("hello") & pathEndOrSingleSlash) {
+        rateLimited("by-user", to = 0, within = 1.minute, by = _ => "user:01a2aebc-26d8-7eff-8db1-f4d147efe9bf") {
+          complete(router.Ok -> "ok")
+        }
+      }
+      val (_, logged) = LogCapture.during(IO(hit(routes))).unsafeRunSync()
+
+      logged.map(_.getFormattedMessage).filter(_.startsWith("Rate limit by-user")) shouldBe
+        List("Rate limit by-user: user:01a2aebc-26d8-7eff-8db1-f4d147efe9bf made more than 0 requests in 1 minute, answering 429")
+    }
+
+    it("names the caller also when contents are left out of the log") {
+      given TelemetryContext =
+        TelemetryContext(Meter.noop[IO], Tracer.noop[IO], OpenTelemetry.noop(), new Masking(showPersonalData = false, showContents = false))
+      val router = routerWith(RateLimiterRuntime.scaffeine())
+      import router.*
+      def limitedBy(by: Request[IO] => String): Route = (get & path("hello") & pathEndOrSingleSlash) {
+        rateLimited("strict", to = 0, within = 1.minute, by = by)(complete(router.Ok -> "ok"))
+      }
+      val (_, logged) = LogCapture
+        .during(IO {
+          List(hit(limitedBy(_ => "203.0.113.7")), hit(limitedBy(byHeader("X-Api-Key")), Some("X-Api-Key" -> "k-31415926"))).map(_.status)
+        })
+        .unsafeRunSync()
+
+      logged.map(_.getFormattedMessage).filter(_.startsWith("Rate limit")) shouldBe List(
+        "Rate limit strict: 203.0.113.7 made more than 0 requests in 1 minute, answering 429",
+        "Rate limit strict: X-Api-Key: REDACTED made more than 0 requests in 1 minute, answering 429"
+      )
     }
 
     it("isolates buckets by discriminator key") {

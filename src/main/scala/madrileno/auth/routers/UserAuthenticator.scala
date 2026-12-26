@@ -19,11 +19,11 @@ class UserAuthenticator(jwtService: JwtService, fingerprinter: Fingerprinter)(us
         jwtService.decode[AuthContext](credentials.token) match {
           case DecodingResult.Decoded(authContext) => IO.pure(Right(authContext))
           case DecodingResult.InvalidToken(t)      =>
-            logger.warn(t)(s"Invalid bearer token ${fingerprinter(credentials.token)}").as(AppChallenge)
+            logger.info(t)(s"Invalid bearer token ${fingerprinter(credentials.token)}").as(AppChallenge)
           case DecodingResult.ParsingFailure(t) =>
             logger.warn(t)(s"Bearer token parsing failure ${fingerprinter(credentials.token)}").as(AppChallenge)
           case DecodingResult.Expired(_) =>
-            logger.warn(s"Expired bearer token ${fingerprinter(credentials.token)}").as(AppChallenge)
+            logger.debug(s"Expired bearer token ${fingerprinter(credentials.token)}").as(AppChallenge)
         }
       case _ => AppChallengeIO
     }

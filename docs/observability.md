@@ -107,7 +107,18 @@ For outbound HTTP, the `traceparent` W3C header is still injected via `tracer.pr
 
 Use `fields.scope` for anything else that a whole unit of work shares, such as a tenant. A scope replaces the fields of the one around it.
 
-There's a non-tracing variant for callers who don't have a `TelemetryContext`: `loggerWithoutTracing`. Use it sparingly — anything in a request path or task should have the context. `Main.reportFailure` is one such place: an error in a fiber that nobody waits for ends up there, and it is logged as an ERROR.
+There's a non-tracing variant for callers who don't have a `TelemetryContext`: `loggerWithoutTracing`. Use it sparingly — anything in a request path or task should have the context. `Main.reportFailure` is one such place: an error in a fiber that nobody waits for ends up there, and it is logged as an ERROR, or as a WARN when the fiber only lost its database connection.
+
+### Which level a line gets
+
+| Level | Meaning | Examples |
+| ----- | ------- | -------- |
+| `ERROR` | Someone has to act: nothing in the app will fix it. | A task or an outbox delivery given up on, an unexpected 500, a sign-in provider that can't be reached |
+| `WARN`  | Something is degraded and the app is still coping, or a request looks like abuse. | A task that will be retried, a lost connection being re-established, a replayed refresh token |
+| `INFO`  | A normal event worth finding later, client mistakes included. | An auction closed, a refused login, a caller over a rate limit |
+| `DEBUG` | Routine detail. | An expired bearer token, request and response lines |
+
+A problem that repeats, such as a lost connection retried every second, is logged when it starts, every five minutes while it lasts, and when it is over. `OutageLog` keeps that state: call `failed` with the error and `recovered` after a success. A new kind of error during the same outage is logged at once. A loop that depends on the database logs a `DatabaseUnavailable` as `WARN`, since it passes, and any other error as `ERROR`.
 
 ## Postgres query telemetry
 
