@@ -72,6 +72,6 @@ trait RateLimitDirectives extends LoggingSupport { self: BaseRouter =>
   ): IO[Unit] =
     tc.meter.counter[Long]("rate_limit.rejected").create.flatMap(_.inc(Attribute("limiter", name))) *>
       logger
-        .info(s"Rate limit $name: ${tc.masking.body(None, caller)} made more than $to requests in $within, answering 429")
+        .info(s"Rate limit $name: ${tc.masking.named(caller)} made more than $to requests in $within, answering 429")
         .whenA(count == to + 1)
 }

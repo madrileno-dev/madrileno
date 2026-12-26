@@ -6,7 +6,7 @@ import ch.qos.logback.classic.Level
 import com.comcast.ip4s.*
 import io.opentelemetry.api.OpenTelemetry
 import madrileno.support.{LogCapture, RecordingMeter}
-import madrileno.utils.observability.TelemetryContext
+import madrileno.utils.observability.{Masking, TelemetryContext}
 import org.http4s.{Header, Method, Request, Status, Uri}
 import org.scalatest.funspec.AnyFunSpec
 import org.scalatest.matchers.should.Matchers
@@ -108,6 +108,26 @@ class RateLimitDirectivesSpec extends AnyFunSpec with Matchers {
 
       logged.map(_.getFormattedMessage).filter(_.startsWith("Rate limit by-user")) shouldBe
         List("Rate limit by-user: user:01a2aebc-26d8-7eff-8db1-f4d147efe9bf made more than 0 requests in 1 minute, answering 429")
+    }
+
+    it("names the caller also when contents are left out of the log") {
+      given TelemetryContext =
+        TelemetryContext(Meter.noop[IO], Tracer.noop[IO], OpenTelemetry.noop(), new Masking(showPersonalData = false, showContents = false))
+      val router = routerWith(RateLimiterRuntime.scaffeine())
+      import router.*
+      def limitedBy(by: Request[IO] => String): Route = (get & path("hello") & pathEndOrSingleSlash) {
+        rateLimited("strict", to = 0, within = 1.minute, by = by)(complete(router.Ok -> "ok"))
+      }
+      val (_, logged) = LogCapture
+        .during(IO {
+          List(hit(limitedBy(_ => "203.0.113.7")), hit(limitedBy(byHeader("X-Api-Key")), Some("X-Api-Key" -> "k-31415926"))).map(_.status)
+        })
+        .unsafeRunSync()
+
+      logged.map(_.getFormattedMessage).filter(_.startsWith("Rate limit")) shouldBe List(
+        "Rate limit strict: 203.0.113.7 made more than 0 requests in 1 minute, answering 429",
+        "Rate limit strict: X-Api-Key: REDACTED made more than 0 requests in 1 minute, answering 429"
+      )
     }
 
     it("isolates buckets by discriminator key") {
