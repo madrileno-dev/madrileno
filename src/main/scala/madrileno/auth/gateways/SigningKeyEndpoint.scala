@@ -1,4 +1,4 @@
-package madrileno.auth.services
+package madrileno.auth.gateways
 
 import cats.effect.IO
 import io.circe.Decoder
@@ -13,7 +13,7 @@ import java.io.IOException
 import java.util.concurrent.TimeoutException
 import scala.concurrent.duration.*
 
-private[services] object SigningKeyEndpoint {
+private[gateways] object SigningKeyEndpoint {
   private val attemptTimeout                    = 3.seconds
   private val retryPolicy: RetryPolicy[IO, Any] = limitRetries[IO](2).join(exponentialBackoff[IO](200.millis))
 

@@ -3,18 +3,18 @@ package madrileno.auth.services
 import cats.effect.{Clock, IO}
 import io.circe.Decoder
 import madrileno.auth.domain.{ExternalAuthToken, Provider, VerifiedExternalToken}
+import madrileno.auth.gateways.SigningKeyGateway
 
-import java.security.interfaces.RSAPublicKey
 import java.time.Instant
 
-class FirebaseService(projectId: String, keyResolver: String => IO[Option[RSAPublicKey]]) extends ExternalAuthVerifier {
+class FirebaseService(projectId: String, signingKeyGateway: SigningKeyGateway) extends ExternalAuthVerifier {
   private val leewaySeconds: Long = 30L
   private val verifier            =
     new Rs256TokenVerifier(
       provider = Provider.Firebase,
       issuer = s"https://securetoken.google.com/$projectId",
       audience = Set(projectId),
-      keyResolver = keyResolver
+      signingKeyGateway = signingKeyGateway
     )
 
   override def verifyToken(token: ExternalAuthToken): IO[Either[Throwable, VerifiedExternalToken]] =

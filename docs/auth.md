@@ -53,10 +53,13 @@ External identity is verified once; from then on the app trusts its own short-li
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `ExternalAuthVerifier`            | The trait. One method: `verifyToken(token: ExternalAuthToken): IO[Either[Throwable, VerifiedExternalToken]]`. `Left` means the token is bad; a raised error means it could not be checked. |
 | `AuthVerifiers`                   | `Map[Provider, ExternalAuthVerifier]`. Built in `AuthModule` from config; `authenticateWithProvider` dispatches through it. |
-| `Rs256TokenVerifier`              | Shared RS256-JWT core. Verifies signature via a resolver from `kid` to `Option[RSAPublicKey]`, then `iss` / `aud` / `exp` / `nbf` with 30 s leeway. |
-| `FirebaseService`                 | Wraps `Rs256TokenVerifier` for Firebase: issuer derived from `FIREBASE_PROJECT_ID`, keys fetched via `FirebaseKeyProvider` (Google's x509 endpoint). Enabled when the project id is set. |
-| `JwksProvider` + `OidcDiscovery`  | Used by the generic OIDC path: fetch a JWKS (cached, key-rotation-aware) and discover `jwks_uri` from `<issuer>/.well-known/openid-configuration` if not configured. |
-| `SigningKeyEndpoint`              | The HTTP call behind both key providers and discovery: 3 s per attempt, and up to two more attempts after a timeout, a connection error or a 5xx. |
+| `Rs256TokenVerifier`              | Shared RS256-JWT core. Verifies the signature with the key `SigningKeyGateway` finds for the token's `kid`, then `iss` / `aud` / `exp` / `nbf` with 30 s leeway. |
+| `FirebaseService`                 | Wraps `Rs256TokenVerifier` for Firebase: issuer derived from `FIREBASE_PROJECT_ID`, keys come from `FirebaseSigningKeyGateway`. Enabled when the project id is set. |
+| `OidcAuthVerifier`                | Builds an `Rs256TokenVerifier` for one configured OIDC provider. |
+| `SigningKeyGateway`               | The trait in `gateways/`. One method: `keyFor(keyId: String): IO[Option[RSAPublicKey]]`. `None` means the provider has no such key; a raised error means the keys could not be fetched. |
+| `FirebaseSigningKeyGateway`       | Google's x509 certificates for Firebase, cached for the `max-age` Google returns. |
+| `OidcSigningKeyGateway`           | An OIDC provider's JWKS, cached for an hour. Discovers `jwks_uri` from `<issuer>/.well-known/openid-configuration` if it's not configured. |
+| `SigningKeyEndpoint`              | The HTTP call behind both gateways: 3 s per attempt, and up to two more attempts after a timeout, a connection error or a 5xx. |
 | `DevAuthVerifier`                 | Treats an email-shaped token as a verified identity; reached via `POST /v1/auth/dev`. Registered only when `dev-auth.enabled = true` (`DEV_AUTH_ENABLED`); the route is always wired but returns 404 `unknown-provider` when the verifier isn't registered. |
 | `JwtService`                      | Encodes / decodes the app's own JWT (`InternalJwt`). HS256 (`com.auth0:java-jwt`). Signs an `AuthContext`.    |
 | `AuthenticationService`           | `authenticateWithProvider(provider, cmd)`: verify external → upsert `User` + `UserAuth` → mint internal JWT + refresh token. |

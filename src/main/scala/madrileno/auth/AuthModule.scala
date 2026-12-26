@@ -5,6 +5,7 @@ import cats.effect.std.SecureRandom
 import com.softwaremill.macwire.*
 import madrileno.auth.domain.Provider
 import madrileno.auth.emails.WelcomeEmailTemplate
+import madrileno.auth.gateways.{FirebaseSigningKeyGateway, OidcSigningKeyGateway}
 import madrileno.auth.repositories.*
 import madrileno.auth.routers.{AuthRouter, UserAuthenticator}
 import madrileno.auth.services.*
@@ -48,7 +49,7 @@ trait AuthModule extends RouteProvider with AuthRouteProvider with RecurringTask
     val firebase: Option[(Provider, ExternalAuthVerifier)] =
       firebaseConfig.projectId
         .filter(_.nonEmpty)
-        .map(projectId => Provider.Firebase -> new FirebaseService(projectId, new FirebaseKeyProvider(httpClient).keyFor))
+        .map(projectId => Provider.Firebase -> new FirebaseService(projectId, new FirebaseSigningKeyGateway(httpClient)))
     val dev: Option[(Provider, ExternalAuthVerifier)] =
       Option.when(devAuthConfig.enabled)(Provider.Dev -> DevAuthVerifier)
     val oidcEntries: Map[String, OidcProviderConfig] =
@@ -57,8 +58,9 @@ trait AuthModule extends RouteProvider with AuthRouteProvider with RecurringTask
     require(reservedConflicts.isEmpty, s"oidc provider name(s) ${reservedConflicts.mkString(", ")} are reserved for built-in auth providers")
     val oidc: Iterable[(Provider, ExternalAuthVerifier)] =
       oidcEntries.map { case (name, providerConfig) =>
-        val provider = Provider(name)
-        provider -> OidcAuthVerifier(provider, providerConfig, httpClient, cacheRuntime)
+        val provider          = Provider(name)
+        val signingKeyGateway = new OidcSigningKeyGateway(providerConfig.issuer, providerConfig.jwksUri, httpClient, cacheRuntime)
+        provider -> OidcAuthVerifier(provider, providerConfig, signingKeyGateway)
       }
     AuthVerifiers((List(firebase, dev).flatten ++ oidc).toMap)
   }
