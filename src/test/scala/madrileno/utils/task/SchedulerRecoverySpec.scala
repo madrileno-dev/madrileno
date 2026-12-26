@@ -309,8 +309,8 @@ class SchedulerRecoverySpec extends AsyncWordSpec with AsyncIOSpec with Matchers
         failed = findRow("recovery-renamed-field", "queued").map(_.exists(_.consecutiveFailures.exists(_ >= 1)))
         now <- Clock[IO].realTimeInstant
         _   <- insertRow(rowFor("recovery-renamed-field", "queued", Json.obj("oldName" -> Json.fromInt(5)), now))
-        _   <- Scheduler(transactor, config).run(oneTimeTasks = List(taskReading(strict))).surround(waitUntil(failed))
-        _   <- Scheduler(transactor, config).run(oneTimeTasks = List(taskReading(tolerant))).surround(waitUntil(executed.get.map(_.contains(5))))
+        _ <- Scheduler(transactor, config.copy(retryBaseDelay = 2.seconds)).run(oneTimeTasks = List(taskReading(strict))).surround(waitUntil(failed))
+        _ <- Scheduler(transactor, config).run(oneTimeTasks = List(taskReading(tolerant))).surround(waitUntil(executed.get.map(_.contains(5))))
       } yield succeed
     }
 
