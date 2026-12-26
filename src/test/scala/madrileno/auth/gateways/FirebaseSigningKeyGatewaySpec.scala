@@ -1,4 +1,4 @@
-package madrileno.auth.services
+package madrileno.auth.gateways
 
 import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.{IO, Ref}
@@ -13,7 +13,7 @@ import sttp.model.{Header, StatusCode}
 
 import scala.concurrent.duration.DurationInt
 
-class FirebaseKeyProviderSpec extends AsyncWordSpec with AsyncIOSpec with Matchers {
+class FirebaseSigningKeyGatewaySpec extends AsyncWordSpec with AsyncIOSpec with Matchers {
 
   private val certificatePem: String =
     """-----BEGIN CERTIFICATE-----
@@ -48,21 +48,21 @@ class FirebaseKeyProviderSpec extends AsyncWordSpec with AsyncIOSpec with Matche
     WebSocketStreamBackendStub[IO, Fs2Streams[IO]](new CatsMonadAsyncError[IO]()).whenAnyRequest
       .thenRespondF(_ => calls.update(_ + 1).as(ResponseStub.adjust(body, StatusCode.Ok, headers.toList)))
 
-  "FirebaseKeyProvider.keyFor" should {
+  "FirebaseSigningKeyGateway.keyFor" should {
     "parse the PEM certificate for the requested kid" in {
       for {
         calls <- Ref.of[IO, Int](0)
-        provider = new FirebaseKeyProvider(backend(calls, certsJson("kid-a", "kid-b")))
-        key <- provider.keyFor("kid-b")
+        gateway = new FirebaseSigningKeyGateway(backend(calls, certsJson("kid-a", "kid-b")))
+        key <- gateway.keyFor("kid-b")
       } yield key.map(_.getAlgorithm) shouldBe Some("RSA")
     }
 
     "serve subsequent lookups from the cache while Cache-Control max-age is in effect" in {
       for {
         calls <- Ref.of[IO, Int](0)
-        provider = new FirebaseKeyProvider(backend(calls, certsJson("kid-a"), Header("Cache-Control", "public, max-age=3600")))
-        _ <- provider.keyFor("kid-a")
-        _ <- provider.keyFor("kid-a")
+        gateway = new FirebaseSigningKeyGateway(backend(calls, certsJson("kid-a"), Header("Cache-Control", "public, max-age=3600")))
+        _ <- gateway.keyFor("kid-a")
+        _ <- gateway.keyFor("kid-a")
         n <- calls.get
       } yield n shouldBe 1
     }
@@ -70,10 +70,10 @@ class FirebaseKeyProviderSpec extends AsyncWordSpec with AsyncIOSpec with Matche
     "refetch once the cached certificates have expired" in {
       for {
         calls <- Ref.of[IO, Int](0)
-        provider = new FirebaseKeyProvider(backend(calls, certsJson("kid-a"), Header("Cache-Control", "max-age=0")))
-        _ <- provider.keyFor("kid-a")
+        gateway = new FirebaseSigningKeyGateway(backend(calls, certsJson("kid-a"), Header("Cache-Control", "max-age=0")))
+        _ <- gateway.keyFor("kid-a")
         _ <- IO.sleep(DurationInt(1100).millis)
-        _ <- provider.keyFor("kid-a")
+        _ <- gateway.keyFor("kid-a")
         n <- calls.get
       } yield n shouldBe 2
     }
@@ -81,8 +81,8 @@ class FirebaseKeyProviderSpec extends AsyncWordSpec with AsyncIOSpec with Matche
     "find nothing when the kid is not in the fetched set" in {
       for {
         calls <- Ref.of[IO, Int](0)
-        provider = new FirebaseKeyProvider(backend(calls, certsJson("kid-a")))
-        result <- provider.keyFor("kid-zzz")
+        gateway = new FirebaseSigningKeyGateway(backend(calls, certsJson("kid-a")))
+        result <- gateway.keyFor("kid-zzz")
       } yield result shouldBe None
     }
 
@@ -91,7 +91,7 @@ class FirebaseKeyProviderSpec extends AsyncWordSpec with AsyncIOSpec with Matche
         calls <- Ref.of[IO, Int](0)
         failing = WebSocketStreamBackendStub[IO, Fs2Streams[IO]](new CatsMonadAsyncError[IO]()).whenAnyRequest
                     .thenRespondF(_ => calls.update(_ + 1).as(ResponseStub.adjust("nope", StatusCode.ServiceUnavailable)))
-        raised <- new FirebaseKeyProvider(failing).keyFor("kid-a").attempt
+        raised <- new FirebaseSigningKeyGateway(failing).keyFor("kid-a").attempt
         n      <- calls.get
       } yield (raised.isLeft, n) shouldBe (true, 3)
     }

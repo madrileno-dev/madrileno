@@ -5,6 +5,7 @@ import cats.effect.testing.scalatest.AsyncIOSpec
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
 import madrileno.auth.domain.{ExternalAuthToken, ExternalProfile, Provider, ProviderUserId}
+import madrileno.auth.gateways.SigningKeyGateway
 import madrileno.user.domain.{EmailAddress, FullName}
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
@@ -35,15 +36,15 @@ class Rs256TokenVerifierSpec extends AsyncWordSpec with AsyncIOSpec with Matcher
     (pub, priv)
   }
 
-  private val constantResolver: String => IO[Option[RSAPublicKey]] = _ => IO.pure(Some(publicKey))
-  private val defaultAlgorithm                                     = Algorithm.RSA256(publicKey, privateKey)
+  private val knownKey: SigningKeyGateway = _ => IO.pure(Some(publicKey))
+  private val defaultAlgorithm            = Algorithm.RSA256(publicKey, privateKey)
 
   private def verifier(
     iss: String = issuer,
     aud: Set[String] = Set(audience),
-    resolver: String => IO[Option[RSAPublicKey]] = constantResolver
+    signingKeyGateway: SigningKeyGateway = knownKey
   ): Rs256TokenVerifier =
-    new Rs256TokenVerifier(providerName, iss, aud, resolver)
+    new Rs256TokenVerifier(providerName, iss, aud, signingKeyGateway)
 
   private def signedToken(
     sub: String = "user-123",
@@ -175,20 +176,20 @@ class Rs256TokenVerifierSpec extends AsyncWordSpec with AsyncIOSpec with Matcher
     }
 
     "reject a token whose signing key is unknown" in {
-      verifier(resolver = _ => IO.none)
+      verifier(signingKeyGateway = _ => IO.none)
         .verifyToken(signedToken())
         .asserting(_.left.map(_.getMessage) shouldBe Left("test ID token: unknown signing key id 'test-kid'"))
     }
 
     "raise, not reject the token, when the signing key can't be looked up" in {
-      verifier(resolver = _ => IO.raiseError(new IOException("connection reset")))
+      verifier(signingKeyGateway = _ => IO.raiseError(new IOException("connection reset")))
         .verifyToken(signedToken())
         .attempt
         .asserting(_.left.map(_.getMessage) shouldBe Left("connection reset"))
     }
 
     "reject a malformed token without looking up a key" in {
-      verifier(resolver = _ => IO.raiseError(new IOException("not reached")))
+      verifier(signingKeyGateway = _ => IO.raiseError(new IOException("not reached")))
         .verifyToken(ExternalAuthToken("not-a-jwt"))
         .asserting(_.isLeft shouldBe true)
     }

@@ -1,4 +1,4 @@
-package madrileno.auth.services
+package madrileno.auth.gateways
 
 import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.testkit.TestControl

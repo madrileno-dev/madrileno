@@ -6,6 +6,7 @@ import com.auth0.jwt.algorithms.Algorithm
 import com.auth0.jwt.interfaces.DecodedJWT
 import io.circe.parser
 import madrileno.auth.domain.*
+import madrileno.auth.gateways.SigningKeyGateway
 import madrileno.user.domain.*
 
 import java.net.URI
@@ -19,14 +20,14 @@ final class Rs256TokenVerifier(
   provider: Provider,
   issuer: String,
   audience: Set[String],
-  keyResolver: String => IO[Option[RSAPublicKey]],
+  signingKeyGateway: SigningKeyGateway,
   leewaySeconds: Long = 30L)
     extends ExternalAuthVerifier {
 
   override def verifyToken(token: ExternalAuthToken): IO[Either[Throwable, VerifiedExternalToken]] =
     signingKeyId(token) match {
       case Left(rejected) => IO.pure(Left(rejected))
-      case Right(keyId)   => keyResolver(keyId).map(_.toRight(badToken(s"unknown signing key id '$keyId'")).flatMap(verifyWith(token, _)))
+      case Right(keyId) => signingKeyGateway.keyFor(keyId).map(_.toRight(badToken(s"unknown signing key id '$keyId'")).flatMap(verifyWith(token, _)))
     }
 
   private def signingKeyId(token: ExternalAuthToken): Either[Throwable, String] =
