@@ -62,7 +62,7 @@ class VivinoGatewayLive(
         fetch(wineName, vintage)
           .timeout(requestTimeout)
           .flatTap(result => cache.put((wineName, vintage), result))
-          .handleErrorWith(t => logger.warn(t)(s"Vivino lookup failed for $wineName").as(None))
+          .handleErrorWith(t => logger.warn(t)("Vivino lookup failed").as(None))
     }
 
   private def fetch(wineName: WineName, vintage: Option[Vintage]): IO[Option[VivinoRating]] = {

@@ -44,7 +44,7 @@ An empty value stays as it is, so that a missing email looks missing: `null`, `N
 
 Some data must not be in a log at all, such as health records. `LOG_SHOW_CONTENTS=false` (`logging.show-contents`, on by default) leaves out everything that a user or a partner sent or that a table holds:
 
-- the bodies of requests, responses and partner calls: `body=<hidden>`
+- the bodies of requests and responses, `body=<hidden>`, and of partner calls, `body="<hidden, 56 chars>"`
 - task, outbox and event bus payloads, on spans and `/admin/jobs`: `<hidden>`
 - SQL values, on spans and in the errors of statements that fail while they run: `?`
 - the value in the reason why a partner's body or a payload can't be read, which still says where: `at .amount: wrong type, expecting number`

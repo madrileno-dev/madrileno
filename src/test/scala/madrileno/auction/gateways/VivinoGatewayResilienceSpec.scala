@@ -6,7 +6,7 @@ import cats.effect.testing.scalatest.AsyncIOSpec
 import io.chrisdavenport.circuit.CircuitBreaker
 import io.opentelemetry.api.OpenTelemetry
 import madrileno.auction.domain.{Vintage, WineName}
-import madrileno.support.TestCacheRuntime
+import madrileno.support.{LogCapture, TestCacheRuntime, TestData}
 import madrileno.utils.observability.TelemetryContext
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
@@ -97,6 +97,19 @@ class VivinoGatewayResilienceSpec extends AsyncWordSpec with AsyncIOSpec with Ma
       } yield {
         callsAfterTrip shouldBe 6
         callsAfterOpen shouldBe 6
+      }
+    }
+
+    "log each kind of failure, but not what was looked up" in {
+      val name = WineName(s"Wine ${TestData.randomUuid()}")
+      for {
+        cb <- CircuitBreaker.of[IO](maxFailures = 1, resetTimeout = 1.minute)
+        gateway = newGateway(backendFromBehavior(IO.raiseError[String](new IOException("dead"))), cb)
+        (_, logged) <- LogCapture.during(gateway.findRating(name, vintage).replicateA_(2))
+      } yield {
+        val lines = logged.map(_.getFormattedMessage)
+        List("transient failure", "lookup failed", "circuit breaker open").filterNot(kind => lines.exists(_.contains(kind))) shouldBe empty
+        lines.filter(_.contains(name.unwrap)) shouldBe empty
       }
     }
   }
