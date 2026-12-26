@@ -22,6 +22,8 @@ Logs, spans, error texts and `/admin/jobs` follow this one rule, in every enviro
 
 `Masking` in `utils/observability` holds the lists and the functions. It works by name, as `email`, `userEmail` and `email_address` are all `email`, and it also masks anything that looks like an email address inside other text. In a partner's answer that is not JSON it finds names in `<name>…</name>`, `name=…`, `name => …` and `"name": …`. In a string inside JSON, a header, an error text or a request log line it finds them only in `name=…` and `"name": …`, so that a message such as `invalid token: expired` stays readable. A body in a binary format, or one with control characters under a type that isn't known to be text, shows only its type.
 
+An empty value stays as it is, so that a missing email looks missing: `null`, `None`, `""`, `[]` and `{}`. Only in a request or response body that is broken or too long to log whole it reads `REDACTED`.
+
 ## Adding a field
 
 - **A field with personal data under a new name:** add the name to `Masking.personal`. It is then masked in bodies, headers, URLs, task payloads and partner calls.

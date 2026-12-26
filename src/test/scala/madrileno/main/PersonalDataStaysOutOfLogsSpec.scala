@@ -46,6 +46,13 @@ class PersonalDataStaysOutOfLogsSpec extends AsyncWordSpec with AsyncIOSpec with
   ): IO[Response[IO]] =
     call(Request[IO](method, Uri.unsafeFromString(path)).putHeaders(Authorization(Credentials.Token(AuthScheme.Bearer, session.jwt.unwrap))))
 
+  private def postJson(path: String, body: String): IO[Response[IO]] =
+    call(
+      Request[IO](Method.POST, Uri.unsafeFromString(path))
+        .withEntity(body)(using EntityEncoder.stringEncoder)
+        .withContentType(`Content-Type`(MediaType.application.json))
+    )
+
   private def userOf(event: ILoggingEvent): Option[String] = Option(event.getMDCPropertyMap.get("user_id"))
 
   private def messages(logged: List[ILoggingEvent]): List[String] = logged.map(_.getFormattedMessage)
@@ -68,16 +75,28 @@ class PersonalDataStaysOutOfLogsSpec extends AsyncWordSpec with AsyncIOSpec with
         }
     }
 
+    "say that a personal field of a body is empty" in {
+      LogCapture
+        .during(postJson("/v1/auth/firebase", """{"jwt":"test-token","email":null,"tokens":[],"phone":"+48 601 222 333"}"""))
+        .asserting { case (_, logged) =>
+          messages(logged).exists(_.contains(""""email":null,"tokens":[],"phone":"REDACTED"""")) shouldBe true
+        }
+    }
+
+    "hide a secret in a body that is broken, or too long to log whole" in {
+      val long = s"""{"password":"s3cret-3","padding":"${"x" * 100000}","token":"s3cret-4"}"""
+      LogCapture
+        .during(postJson("/v1/auth/firebase", """{"password":"s3cret-5","id":7""") *> postJson("/v1/auth/firebase", long))
+        .asserting { case (_, logged) =>
+          messages(logged).filter(_.contains("s3cret")) shouldBe empty
+          messages(logged).count(_.contains("""{"password":"REDACTED","""")) should be >= 2
+        }
+    }
+
     "hide a secret in the text of a body, in a link or in JSON kept as a string" in {
       val body = """{"jwt":"test-token","link":"https://app.example/reset?token=s3cret-1&page=2","raw":"{\"password\":\"s3cret-2\"}"}"""
       LogCapture
-        .during(
-          call(
-            Request[IO](Method.POST, Uri.unsafeFromString("/v1/auth/firebase"))
-              .withEntity(body)(using EntityEncoder.stringEncoder)
-              .withContentType(`Content-Type`(MediaType.application.json))
-          )
-        )
+        .during(postJson("/v1/auth/firebase", body))
         .asserting { case (_, logged) =>
           val lines = messages(logged)
           lines.filter(_.contains("s3cret")) shouldBe empty

@@ -1,16 +1,18 @@
 package madrileno.utils.observability
 
+import cats.effect.IO
 import io.circe.DecodingFailure.Reason.{MissingField, WrongTypeExpectation}
 import io.circe.parser.parse
 import io.circe.{CursorOp, DecodingFailure, Json, ParsingFailure}
 import org.http4s.{MediaType, Query, Uri}
-import pl.iterators.stir.server.directives.{BodyRedactor, LogRedaction, SensitiveNames, UriRedactor}
+import pl.iterators.stir.server.directives.{BodyRedactor, LogRedaction, LoggedBody, SensitiveNames, UriRedactor}
 import pureconfig.ConfigReader
 
 final class Masking(showPersonalData: Boolean) {
   import Masking.*
 
-  val requestLog: LogRedaction = LogRedaction.default.withNames(hides)
+  val requestLog: LogRedaction =
+    LogRedaction.default.withNames(hides).withBodyRedactor(BodyRedactor.eval(body => IO(completeJson(body)), prefixSafe = true))
 
   def hides(name: String): Boolean =
     !isShown(name) && (SensitiveNames.default(name) || (!showPersonalData && personalNames(name)))
@@ -29,7 +31,7 @@ final class Masking(showPersonalData: Boolean) {
           .mapArray(_.map(masked(depth + 1)))
           .withObject { fields =>
             val (entries, _) = fields.toList.foldLeft((Vector.empty[(String, Json)], 1)) { case ((entries, maskedKeys), (key, value)) =>
-              val shownValue = if (hides(key, alsoHide)) Json.fromString(Mask) else masked(depth + 1)(value)
+              val shownValue = if (hides(key, alsoHide) && !isEmpty(value)) Json.fromString(Mask) else masked(depth + 1)(value)
               val shownKey   = text(key)
               if (shownKey == key) (entries :+ (key                                           -> shownValue), maskedKeys)
               else (entries :+ ((if (maskedKeys == 1) shownKey else s"$shownKey $maskedKeys") -> shownValue), maskedKeys + 1)
@@ -96,6 +98,12 @@ final class Masking(showPersonalData: Boolean) {
   private def hides(name: String, alsoHide: Set[String]): Boolean = hides(name) || alsoHide(name)
 
   private val namedValues = new NamedValues(hides)
+
+  private def completeJson(body: LoggedBody): BodyRedactor.Outcome =
+    Option
+      .when(body.isJson && !body.truncated)(body.text)
+      .flatMap(parse(_).toOption)
+      .fold(BodyRedactor.Skip)(parsed => BodyRedactor.Text(json(parsed).noSpaces))
 
   private def jsonLine(line: String): Option[String] = {
     val prefix = if (line.startsWith("data:")) "data: " else ""
@@ -201,9 +209,13 @@ object Masking {
   private val personalNames: String => Boolean = SensitiveNames.matching(personal, suffixes = Set.empty)
 
   private val emailAddress = {
-    val character = """[^\s@"'<>(),;:=/]"""
-    s"""(?<!$character)$character+(?:@|%40)[^\\s@"'<>(),;:=&/\\\\]*""".r.pattern
+    val character  = """[^\s@"'<>(),;:=/]"""
+    val objectHash = """(?=[a-f]*\d)[0-9a-f]{6,8}(?![\w-]|\.\w)"""
+    s"""(?<!$character)$character+(?:@(?!$objectHash)|%40)[^\\s@"'<>(),;:=&/\\\\]*""".r.pattern
   }
+
+  private def isEmpty(value: Json): Boolean =
+    value.isNull || value.asString.exists(_.isEmpty) || value.asArray.exists(_.isEmpty) || value.asObject.exists(_.isEmpty)
 
   private def isShown(name: String): Boolean = shownNames(normalized(name))
 

@@ -93,12 +93,29 @@ class MaskingSpec extends AnyWordSpec with Matchers {
       masking.text("q=ann%40example.com&page=2") shouldBe "q=REDACTED&page=2"
     }
 
+    "keep the class name of an object that has no text of its own" in {
+      List("handler com.example.Route$$Lambda/0x00007e8588b28800@684aca62, next", "got com.example.Order@1b2c3d4.").foreach(line =>
+        masking.text(line) shouldBe line
+      )
+      masking.text("ann@684aca62.example and ann@facade") shouldBe "REDACTED and REDACTED"
+    }
+
+    "say that a value it would hide is empty" in {
+      List("token=null for order 7", "token=None", """{\"email\":null,\"password\":\"\",\"tokens\":[],\"avatar\":{},\"id\":7}""").foreach(line =>
+        masking.text(line) shouldBe line
+      )
+      masking.text("""token=nullable "tokens":[null] "avatar":{"a":1}""") shouldBe """token=REDACTED "tokens":REDACTED "avatar":REDACTED"""
+      masking.body(
+        Some("text/plain"),
+        "User(fullName = None, email = null, phone = 601)"
+      ) shouldBe "User(fullName = None, email = null, phone = REDACTED)"
+    }
+
     "stay fast on a long run without an address" in {
       val started = Deadline.now
       masking.text("a" * 1000000) should have length 1000000
-      List("token=(\\'", "\\'\\\"", "a=", "token=", "\"token\":", "\\\"token\\\":\\\"\\\\n", "--", "a ").foreach(part =>
-        masking.text("token=(" + part * 40000)
-      )
+      List("token=(\\'", "\\'\\\"", "a=", "token=", "\"token\":", "\\\"token\\\":\\\"\\\\n", "--", "a ", "a@684aca6", "a@684aca62 ", "token=null ")
+        .foreach(part => masking.text("token=(" + part * 40000))
       (Deadline.now - started) should be < 5.seconds
     }
 
@@ -120,6 +137,12 @@ class MaskingSpec extends AnyWordSpec with Matchers {
 
     "mask addresses used as keys without losing entries" in {
       masking.json(json("""{"ann@example.com":true,"bob@example.com":false}""")) shouldBe json("""{"REDACTED":true,"REDACTED 2":false}""")
+    }
+
+    "say that a field it would hide is empty" in {
+      val nothing = """{"email":null,"password":"","tokens":[],"avatar":{},"subject":null}"""
+      masking.json(json(nothing), alsoHide = Set("subject")) shouldBe json(nothing)
+      masking.json(json("""{"tokens":[null],"password":" "}""")) shouldBe json("""{"tokens":"REDACTED","password":"REDACTED"}""")
     }
 
     "mask the extra fields it is given" in {
