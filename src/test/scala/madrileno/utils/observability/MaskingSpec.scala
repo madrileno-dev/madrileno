@@ -26,7 +26,7 @@ class MaskingSpec extends AnyWordSpec with Matchers {
     }
 
     "hide secrets that do not sound like one, whatever the settings" in {
-      val names = List("pin", "pinCode", "recovery_code", "backupCodes", "creditCardNumber", "connectionString", "db-connection-string")
+      val names = List("pin", "pinCode", "pincode", "recovery_code", "backupCodes", "creditCardNumber", "connectionString", "db-connection-string")
       names.filterNot(masking.hides) shouldBe empty
       names.filterNot(dev.hides) shouldBe empty
       List("pinned", "shippingCode", "cardType", "connectionCount").filter(masking.hides) shouldBe empty
@@ -104,14 +104,20 @@ class MaskingSpec extends AnyWordSpec with Matchers {
       List("handler com.example.Route$$Lambda/0x00007e8588b28800@684aca62, next", "got com.example.Order@1b2c3d4.").foreach(line =>
         masking.text(line) shouldBe line
       )
-      masking.text("ann@684aca62.example and ann@facade") shouldBe "REDACTED and REDACTED"
+      masking.text("ann@684aca62.example, ann@684aca62.рф and ann@facade") shouldBe "REDACTED, REDACTED and REDACTED"
+    }
+
+    "mask the password in a link whose host looks like the id of an object" in {
+      masking.text("Connection to postgres://app:s3cret@db123456/app refused") shouldBe "Connection to postgres://app:REDACTED/app refused"
+      masking.text("amqp://guest:s3cret@abc12345:5672 and redis://:s3cret@cafe0001") shouldBe "amqp://guest:REDACTED:5672 and redis://:REDACTED"
     }
 
     "say that a value it would hide is empty" in {
       List("token=null for order 7", "token=None", """{\"email\":null,\"password\":\"\",\"tokens\":[],\"avatar\":{},\"id\":7}""").foreach(line =>
         masking.text(line) shouldBe line
       )
-      masking.text("""token=nullable "tokens":[null] "avatar":{"a":1}""") shouldBe """token=REDACTED "tokens":REDACTED "avatar":REDACTED"""
+      masking.text("""token=nullable token=None(s3cret) "tokens":[null] "avatar":{"a":1}""") shouldBe
+        """token=REDACTED token=REDACTED "tokens":REDACTED "avatar":REDACTED"""
       masking.body(
         Some("text/plain"),
         "User(fullName = None, email = null, phone = 601)"
@@ -121,8 +127,10 @@ class MaskingSpec extends AnyWordSpec with Matchers {
     "stay fast on a long run without an address" in {
       val started = Deadline.now
       masking.text("a" * 1000000) should have length 1000000
-      List("token=(\\'", "\\'\\\"", "a=", "token=", "\"token\":", "\\\"token\\\":\\\"\\\\n", "--", "a ", "a@684aca6", "a@684aca62 ", "token=null ")
-        .foreach(part => masking.text("token=(" + part * 40000))
+      List("token=(\\'", "\\'\\\"", "a=", "token=", "\"token\":", "\\\"token\\\":\\\"\\\\n", "--", "a ").foreach(part =>
+        masking.text("token=(" + part * 40000)
+      )
+      List("a@684aca6", "a@684aca62 ", ":a@684aca6", "token=null ").foreach(part => masking.text(part * 40000))
       (Deadline.now - started) should be < 5.seconds
     }
 
@@ -260,7 +268,9 @@ class MaskingSpec extends AnyWordSpec with Matchers {
         "token={\"" + "\\\"" * 100000,
         "token=(" + "\\'" * 40000,
         "token=(" + "it\\'s " * 20000,
-        "token=('" + "\\'\\\"" * 20000
+        "token=('" + "\\'\\\"" * 20000,
+        "token=null " * 20000,
+        "email: None " * 20000
       )
         .foreach(masking.body(Some("text/plain"), _))
       (Deadline.now - started) should be < 5.seconds
@@ -320,10 +330,12 @@ class MaskingSpec extends AnyWordSpec with Matchers {
       message shouldBe "at .email: wrong type, expecting string"
     }
 
-    "say that a masked field is missing" in {
+    "say that a masked field is missing or empty" in {
       masking.failure(
         json("{}").hcursor.get[String]("password").left.getOrElse(fail("expected a failure"))
       ) shouldBe "at .password: Missing required field"
+      masking.failure(failureOf[Map[String, String]]("""{"email":null}""")) shouldBe
+        "at .email: Got value 'null' with wrong type, expecting string"
     }
 
     "keep the value of an extra field out" in {

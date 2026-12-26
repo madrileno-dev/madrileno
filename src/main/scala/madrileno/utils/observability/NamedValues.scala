@@ -28,11 +28,12 @@ private[observability] final class NamedValues(hides: String => Boolean) {
     maskAfter(name, text) { pair =>
       Option.when(hidesValueOf(pair.group("name"))) {
         val quote = Option(pair.group("quote"))
-        val value = quote.fold(unquoted)(quotedValue).matcher(text).region(pair.end, text.length)
-        val end   = if (value.lookingAt()) value.end else pair.end
         if (quote.isEmpty && emptyValue.matcher(text).region(pair.end, text.length).lookingAt()) pair.end
-        else if (quote.isEmpty && end < text.length && "{[(".contains(text.charAt(end))) endOfGroup(text, end)
-        else end
+        else {
+          val value = quote.fold(unquoted)(quotedValue).matcher(text).region(pair.end, text.length)
+          val end   = if (value.lookingAt()) value.end else pair.end
+          if (quote.isEmpty && end < text.length && "{[(".contains(text.charAt(end))) endOfGroup(text, end) else end
+        }
       }
     }
 
@@ -93,7 +94,7 @@ private[observability] object NamedValues {
   private val clause: Pattern = """[^,;&<>"'\r\n(){}\[\]]*+""".r.pattern
   private val word: Pattern   = """(?:(?i:Bearer|Basic|Digest|Token)\s)?[^\s\\,;&<>"'(){}\[\]]*+""".r.pattern
 
-  private val emptyValue: Pattern = """(?:null|None)(?![^\s\\,;&<>"'(){}\[\]])|\[\s{0,8}\]|\{\s{0,8}\}""".r.pattern
+  private val emptyValue: Pattern = """(?:null|None)(?![^\s\\,;&<>"')}\]])|\[\s{0,8}\]|\{\s{0,8}\}""".r.pattern
 
   private val quotedValue: Map[String, Pattern] = {
     for {

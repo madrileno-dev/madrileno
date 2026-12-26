@@ -178,7 +178,7 @@ The pattern is naive but fits the project's path conventions. If you start using
 
 ## Request and response log lines
 
-`logRequest` / `logResult` in `ApplicationLoader.routes` write one line per request and one per response at `logging.loglevel-request-response` (default 4, `DEBUG`), bodies included. http4s-stir masks each line before it reaches the logger, with the names from `Masking.requestLog`: header, query, JSON and form values under a listed name render as `REDACTED`, multipart and binary bodies render as their size, and a JSON body cut at the log limit is closed at the last well-formed point, with the masking applied before the cut.
+`logRequest` / `logResult` in `ApplicationLoader.routes` write one line per request and one per response at `logging.loglevel-request-response` (default 4, `DEBUG`), bodies included. Each line is masked by the rules of [masking.md](masking.md) before it reaches the logger: header, query, JSON and form values under a listed name render as `REDACTED`, and multipart and binary bodies render as their size. A JSON body cut at the log limit is closed at the last well-formed point, with the masking applied before the cut.
 
 `SecretsStayOutOfLogsSpec` and `PersonalDataStaysOutOfLogsSpec` run the real route tree at debug level and fail when a credential, a name or an email shows up in any line, including when the cut lands in the middle of one.
 

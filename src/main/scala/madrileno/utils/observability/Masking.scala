@@ -87,11 +87,11 @@ final class Masking(showPersonalData: Boolean) {
     val keys     = failure.history.collect { case CursorOp.DownField(key) => key; case CursorOp.Field(key) => key }
     val isHidden = keys.exists(hides(_, alsoHide))
     failure.reason match {
-      case MissingField                                  => failure.message
-      case WrongTypeExpectation(expected, _) if isHidden => s"wrong type, expecting $expected"
-      case WrongTypeExpectation(expected, value)         => DecodingFailure(WrongTypeExpectation(expected, json(value, alsoHide)), Nil).message
-      case _ if isHidden                                 => "the value is masked"
-      case _                                             => text(failure.message)
+      case MissingField                                                         => failure.message
+      case WrongTypeExpectation(expected, value) if isHidden && !isEmpty(value) => s"wrong type, expecting $expected"
+      case WrongTypeExpectation(expected, value) => DecodingFailure(WrongTypeExpectation(expected, json(value, alsoHide)), Nil).message
+      case _ if isHidden                         => "the value is masked"
+      case _                                     => text(failure.message)
     }
   }
 
@@ -131,7 +131,7 @@ object Masking {
 
   val default: Masking = new Masking(showPersonalData = false)
 
-  val secret: Set[String] = SensitiveNames.words ++ Set("pin", "recovery code", "backup code", "card number", "connection string")
+  val secret: Set[String] = SensitiveNames.words ++ Set("pin", "pin code", "recovery code", "backup code", "card number", "connection string")
 
   val personal: Set[String] = Set(
     "email",
@@ -211,8 +211,8 @@ object Masking {
 
   private val emailAddress = {
     val character  = """[^\s@"'<>(),;:=/]"""
-    val objectHash = """(?=[a-f]*\d)[0-9a-f]{6,8}(?![\w-]|\.\w)"""
-    s"""(?<!$character)$character+(?:@(?!$objectHash)|%40)[^\\s@"'<>(),;:=&/\\\\]*""".r.pattern
+    val objectHash = """(?=[a-f]*\d)[0-9a-f]{6,8}(?![\w-]|\.[\p{L}\p{N}])"""
+    s"""(?<!$character)(?:$character+(?:@(?!$objectHash)|%40)|(?<=:)$character+@)[^\\s@"'<>(),;:=&/\\\\]*""".r.pattern
   }
 
   private def isEmpty(value: Json): Boolean =
