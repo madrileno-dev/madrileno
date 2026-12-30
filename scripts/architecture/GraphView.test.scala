@@ -98,18 +98,18 @@ class GraphViewSuite extends munit.FunSuite {
   test("without event boxes, an event is a dotted arrow from the module that publishes it to each module that subscribes") {
     val diff = ArchDiff.full(Extractor.extract(eventsProject(shopSubscribes = true)), "h")
     assertEquals(
-      GraphView.full(diff, Level.Modules).edges.map(e => (e.from, e.to, e.label, e.event)),
+      GraphView.full(diff, Level.Modules).edges.map(e => (e.from, e.to, e.label, e.runtime)),
       List(("module:user", "module:shop", "event user-deleted.v1", true))
     )
     assert(Mermaid.diagram(GraphView.full(diff, Level.Modules)).contains("""module_user -.->|"event user-deleted.v1"| module_shop"""))
-    assert(!GraphView.full(diff, Level.Everything).edges.exists(_.event), "with event boxes, the event box carries the flow")
+    assert(!GraphView.full(diff, Level.Everything).edges.exists(_.runtime), "with event boxes, the event box carries the flow")
   }
 
   test("a new subscription adds an event arrow to the changes") {
     val diff =
       ArchDiff.compare(Extractor.extract(eventsProject(shopSubscribes = false)), Extractor.extract(eventsProject(shopSubscribes = true)), "b", "h")
     assertEquals(
-      GraphView.changes(diff, Level.Modules, collapse = false).edges.map(e => (e.from, e.to, e.status, e.event)),
+      GraphView.changes(diff, Level.Modules, collapse = false).edges.map(e => (e.from, e.to, e.status, e.runtime)),
       List(("module:user", "module:shop", Status.Added, true))
     )
   }

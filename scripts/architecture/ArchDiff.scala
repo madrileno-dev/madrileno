@@ -13,7 +13,7 @@ enum WarningStatus derives ReadWriter {
 }
 
 enum EdgeKind derives ReadWriter {
-  case Wiring, Reference, TableUse, Publishes, Subscribes, Event
+  case Wiring, Reference, TableUse, Publishes, Subscribes, Event, Port
 }
 
 final case class Edge(
@@ -190,13 +190,14 @@ object ArchDiff {
   def isPort(reference: Reference): Boolean = reference.explainedBy.contains(Explanation.Port)
 
   def referenceLabel(reference: Reference): String =
-    if (isUse(reference) || isPort(reference)) s"${reference.layer}.${reference.symbol}" else reference.layer
+    if (isUse(reference)) s"${reference.layer}.${reference.symbol}" else reference.layer
 
   def edges(model: ArchModel): Set[Edge] = {
     val wirings = model.wirings.collect { case Wiring(member, consumer, Provider.FromModule(provider)) =>
       Edge(EdgeKind.Wiring, s"module:$consumer", s"module:$provider", member)
     }
     val references = model.references.map(r => Edge(EdgeKind.Reference, s"module:${r.from}", s"module:${r.to}", referenceLabel(r)))
+    val ports      = model.references.filter(isPort).map(r => Edge(EdgeKind.Port, s"module:${r.to}", s"module:${r.from}", r.symbol))
     val tableUses  = model.tables.flatMap(t => moduleIds(t.users).map(id => Edge(EdgeKind.TableUse, s"module:$id", s"table:${t.name}", "")))
     val topics     = model.topics.flatMap { t =>
       moduleIds(t.publishers).map(id => Edge(EdgeKind.Publishes, s"module:$id", s"topic:${t.name}", "")) ++
@@ -219,7 +220,7 @@ object ArchDiff {
           subscriber <- subscribers if subscriber != publisher
         } yield Edge(EdgeKind.Event, s"module:$publisher", s"module:$subscriber", name)
     }
-    (wirings ++ references ++ tableUses ++ topics ++ events ++ eventFlows).toSet
+    (wirings ++ references ++ ports ++ tableUses ++ topics ++ events ++ eventFlows).toSet
   }
 
   private final case class ModuleFacts(

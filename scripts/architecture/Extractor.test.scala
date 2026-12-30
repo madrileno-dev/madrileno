@@ -277,7 +277,7 @@ class ExtractorSuite extends munit.FunSuite {
     assertEquals(model.wirings, List(Wiring("orderUsage", "shop", Provider.FromImplementation("stock"))))
     assertEquals(explanations(model), List("OrderUsage" -> Some(Explanation.Port)))
     assertEquals(ModuleGraph.of(model).pairs, List("stock" -> "shop"))
-    assertEquals(ArchDiff.edges(model).map(edge => edge.from -> edge.to), Set("module:stock" -> "module:shop"))
+    assertEquals(ArchDiff.edges(model).filterNot(_.kind == EdgeKind.Reference), Set(Edge(EdgeKind.Port, "module:shop", "module:stock", "OrderUsage")))
     assertEquals(model.warnings, Nil)
   }
 

@@ -146,19 +146,27 @@ class MermaidSuite extends munit.FunSuite {
     )
   }
 
-  test("an arrow names the ports a module implements, without the types in their signatures") {
-    def labels(model: ArchModel) = GraphView.full(ArchDiff.full(model, "h"), Level.Modules).edges.map(_.label)
-    assertEquals(labels(portModel("OrderUsage")), List("imports domain · implements OrderUsage"))
-    assertEquals(labels(portModel("OrderUsage", "OrderCleanup")), List("imports domain · implements OrderCleanup, OrderUsage"))
+  private def arrows(model: ArchModel): List[(String, String, Boolean)] =
+    GraphView
+      .full(ArchDiff.full(model, "h"), Level.Modules)
+      .edges
+      .map(edge => (s"${edge.from.stripPrefix("module:")} -> ${edge.to.stripPrefix("module:")}", edge.label, edge.runtime))
+
+  test("a port is an arrow of its own from the module that asks to the one that answers, like an event") {
+    val imports = ("stock -> shop", "imports domain", false)
+    assertEquals(arrows(portModel("OrderUsage")), List(("shop -> stock", "asks OrderUsage", true), imports))
+    assertEquals(arrows(portModel("OrderUsage", "OrderCleanup")), List(("shop -> stock", "asks OrderCleanup, OrderUsage", true), imports))
+    val diagram = Mermaid.diagram(GraphView.full(ArchDiff.full(portModel("OrderUsage"), "h"), Level.Everything))
+    assert(diagram.contains("""module_shop -.->|"asks OrderUsage"| module_stock"""), diagram)
   }
 
-  test("an arrow names a port answered through a provider, or defined in the module's trait, as implemented") {
-    def labels(
+  test("a port answered through a provider, or defined in the module's trait, is drawn the same, next to the import that answering takes") {
+    def model(
       shop: String,
       imported: String,
       stock: String
-    ) = {
-      val model = Extractor.extract(
+    ) =
+      Extractor.extract(
         Fixtures.project(
           Fixtures.src("main/ApplicationLoader.scala", "package app.main\nclass ApplicationLoader extends ShopModule with StockModule"),
           Fixtures.src("shop/ShopModule.scala", s"package app.shop\ntrait ShopModule $shop"),
@@ -173,29 +181,36 @@ class MermaidSuite extends munit.FunSuite {
           )
         )
       )
-      GraphView.full(ArchDiff.full(model, "h"), Level.Modules).edges.map(edge => (edge.from, edge.to, edge.label))
-    }
-    val implementsCheck = List(("module:stock", "module:shop", "implements OrderCheck"))
+    val expected = List(("shop -> stock", "asks OrderCheck", true), ("stock -> shop", "imports services", false))
     assertEquals(
-      labels(
-        "extends OrderCheckProvider",
-        "OrderCheckProvider",
-        "extends OrderCheckProvider {\n  override def orderChecks = super.orderChecks :+ wire[StockCheck]\n}"
+      arrows(
+        model(
+          "extends OrderCheckProvider",
+          "OrderCheckProvider",
+          "extends OrderCheckProvider {\n  override def orderChecks = super.orderChecks :+ wire[StockCheck]\n}"
+        )
       ),
-      implementsCheck
+      expected
     )
     assertEquals(
-      labels("{\n  lazy val orderCheck: OrderCheck\n}", "OrderCheck", "{\n  lazy val orderCheck: OrderCheck = wire[StockCheck]\n}"),
-      implementsCheck
+      arrows(model("{\n  lazy val orderCheck: OrderCheck\n}", "OrderCheck", "{\n  lazy val orderCheck: OrderCheck = wire[StockCheck]\n}")),
+      expected
     )
   }
 
-  test("a port newly implemented next to another gets an arrow and a line of its own in a diff") {
-    val diff  = ArchDiff.compare(portModel("OrderUsage"), portModel("OrderUsage", "OrderCleanup"), "b", "h")
-    val edges = GraphView.changes(diff, Level.Modules, collapse = false).edges.map(e => e.label -> e.status)
-    assertEquals(edges, List("implements OrderCleanup" -> Status.Added, "imports domain · implements OrderUsage" -> Status.Unchanged))
+  test("a newly answered port gets one new arrow and a line of its own in a diff") {
+    def changes(diff: DiffModel) = GraphView.changes(diff, Level.Modules, collapse = false).edges.map(e => e.label -> e.status)
+    assertEquals(
+      changes(ArchDiff.compare(portModel(), portModel("OrderUsage"), "b", "h")),
+      List("asks OrderUsage" -> Status.Added, "imports domain" -> Status.Unchanged)
+    )
+    val diff = ArchDiff.compare(portModel("OrderUsage"), portModel("OrderUsage", "OrderCleanup"), "b", "h")
+    assertEquals(
+      changes(diff),
+      List("asks OrderCleanup" -> Status.Added, "asks OrderUsage" -> Status.Unchanged, "imports domain" -> Status.Unchanged)
+    )
     val text = Mermaid.render(diff)
-    assert(text.contains("- stock: now implements `OrderCleanup` from shop services"), text)
+    assert(text.contains("- stock: now answers `OrderCleanup` from shop services"), text)
   }
 
   test("the diagram uses the Madrileño palette and credits it") {
