@@ -48,36 +48,35 @@ class AuctionService(
 
   def createAuction(command: CreateAuctionCommand): IO[CreateAuctionResult] = {
     transactor
-      .inSession {
-        for {
-          id     <- IdGenerator.generateId(AuctionId)
-          now    <- Clock[IO].realTimeInstant
-          result <- Auction.open(
-                      id = id,
-                      sellerId = command.sellerId,
-                      wineName = command.wineName,
-                      vintage = command.vintage,
-                      color = command.color,
-                      region = command.region,
-                      appellation = command.appellation,
-                      producerName = command.producerName,
-                      bottleSize = command.bottleSize,
-                      bottleCount = command.bottleCount,
-                      description = command.description,
-                      startingPrice = command.startingPrice,
-                      currency = command.currency,
-                      startsAt = command.startsAt,
-                      endsAt = command.endsAt,
-                      now = now
-                    ) match {
-                      case Left(AuctionCreationError.InvalidWindow) =>
-                        IO.pure(CreateAuctionResult.InvalidWindow)
-                      case Right(auction) =>
-                        auctionRepository
-                          .save(auction)
-                          .as(CreateAuctionResult.Created(AuctionView(auction, currentPrice = auction.startingPrice)))
-                    }
-        } yield result
+      .inTransaction {
+        (for {
+          id      <- IdGenerator.generateId(AuctionId).seal
+          now     <- Clock[IO].realTimeInstant.seal
+          auction <- Auction
+                       .open(
+                         id = id,
+                         sellerId = command.sellerId,
+                         wineName = command.wineName,
+                         vintage = command.vintage,
+                         color = command.color,
+                         region = command.region,
+                         appellation = command.appellation,
+                         producerName = command.producerName,
+                         bottleSize = command.bottleSize,
+                         bottleCount = command.bottleCount,
+                         description = command.description,
+                         startingPrice = command.startingPrice,
+                         currency = command.currency,
+                         startsAt = command.startsAt,
+                         endsAt = command.endsAt,
+                         now = now
+                       )
+                       .left
+                       .map { case AuctionCreationError.InvalidWindow => CreateAuctionResult.InvalidWindow }
+                       .rethrow[IO]
+          _ <- userRepository.findForShare(command.sellerId).valueOr[CreateAuctionResult](CreateAuctionResult.SellerNotFound)
+          _ <- auctionRepository.save(auction).seal
+        } yield CreateAuctionResult.Created(AuctionView(auction, currentPrice = auction.startingPrice))).run
       }
       .flatTap {
         case CreateAuctionResult.Created(view) => publish(AuctionEvent.auctionCreated(view))
@@ -332,6 +331,7 @@ enum PlaceBidResult {
 
 enum CreateAuctionResult {
   case Created(auction: AuctionView)
+  case SellerNotFound
   case InvalidWindow
 }
 

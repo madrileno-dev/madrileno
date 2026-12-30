@@ -92,12 +92,11 @@ class AuctionRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       .unsafeRunSync()
   }
 
-  private def setupAuctionAndDeletedBidder(): (Auction, User) = {
-    val auction = setupAuction()
+  private def setupDeletedUser(): User = {
     val deleted = TestData.user()
     application.transactor
       .inTransaction(application.userRepository.create(deleted, Instant.now()) *> application.userRepository.anonymize(deleted.id, Instant.now()))
-      .as(auction -> deleted)
+      .as(deleted)
       .unsafeRunSync()
   }
 
@@ -161,6 +160,13 @@ class AuctionRouterSpec extends BaseRouteSpec with TestApplicationLoader {
         .assert { ctx =>
           val response = ctx.performRequest(allRoutes)
           response.body.title.exists(_.startsWith("Auction window is invalid")) shouldBe true
+        },
+      withSetup(setupDeletedUser())
+        .request(deleted => onRequest(body = sampleCreateRequest(), security = bearer.apply(validJwt(AuthContext(deleted)))))
+        .respondsWith[Error[Unit]](Unauthorized, description = "Valid JWT for a deleted account (the residual access-token window)")
+        .assert { case (ctx, _) =>
+          val response = ctx.performRequest(allRoutes)
+          response.body.title shouldBe Some("This account no longer exists")
         }
     ),
     supports(
@@ -432,7 +438,7 @@ class AuctionRouterSpec extends BaseRouteSpec with TestApplicationLoader {
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("You already have the highest bid")
         },
-      withSetup(setupAuctionAndDeletedBidder())
+      withSetup((setupAuction(), setupDeletedUser()))
         .request { case (auction, deleted) => placeBidRequest(150, AuthContext(deleted))(auction) }
         .respondsWith[Error[Unit]](Unauthorized, description = "Valid JWT for a deleted account (the residual access-token window)")
         .assert { case (ctx, (auction, _)) =>

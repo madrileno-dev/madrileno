@@ -8,7 +8,7 @@ import io.opentelemetry.api.OpenTelemetry
 import madrileno.auction.domain.*
 import madrileno.auction.gateways.VivinoGateway
 import madrileno.auction.repositories.{AuctionRepository, BidRepository}
-import madrileno.support.{TestCacheRuntime, TestData, TestFeatureFlagService, TestGivens, TestMailpit, TestTransactor}
+import madrileno.support.{OpenTransaction, TestCacheRuntime, TestData, TestFeatureFlagService, TestGivens, TestMailpit, TestTransactor}
 import madrileno.user.domain.{User, UserId}
 import madrileno.user.repositories.UserRepository
 import madrileno.utils.events.bus.{EventBus, EventBusRuntime}
@@ -189,6 +189,18 @@ class AuctionServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matchers wi
         created <- createAuctionOrFail(createCommand(seller.id))
         found   <- gatedService.getAuction(created.id)
       } yield found.flatMap(_.rating) shouldBe None
+    }
+
+    "not open an auction for a seller whose account is being deleted" in {
+      for {
+        seller <- seedUser()
+        result <-
+          OpenTransaction.blocks(transactor)(userRepo.anonymize(seller.id, Instant.now()).void)(service.createAuction(createCommand(seller.id)))
+        open <- transactor.inSession(auctionRepo.listOpenBySeller(seller.id))
+      } yield {
+        result shouldBe CreateAuctionResult.SellerNotFound
+        open shouldBe empty
+      }
     }
 
     "publish AuctionCreated when createAuction succeeds" in {

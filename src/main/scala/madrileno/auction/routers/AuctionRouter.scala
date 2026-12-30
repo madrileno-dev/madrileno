@@ -88,8 +88,9 @@ class AuctionRouter(
             endsAt = request.endsAt
           )
           auctionService.createAuction(command).map[ToResponseMarshallable] {
-            case CreateAuctionResult.Created(view) => Created -> AuctionDto(view)
-            case CreateAuctionResult.InvalidWindow =>
+            case CreateAuctionResult.Created(view)  => Created -> AuctionDto(view)
+            case CreateAuctionResult.SellerNotFound => error(Unauthorized, "account-deleted", "This account no longer exists")
+            case CreateAuctionResult.InvalidWindow  =>
               error(BadRequest, "invalid-window", "Auction window is invalid: endsAt must be strictly after startsAt and in the future")
           }
         }
