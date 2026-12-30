@@ -6,6 +6,8 @@ madrileno has two ways to react to "something happened", with different guarante
 - **Yes → the outbox** (`utils/events/outbox`): durable, at-least-once, exactly-once-effective for in-DB reactions.
 - **No, it's best-effort live information → the event bus** (`utils/events/bus`): transient fan-out, at-most-once, dropped if nobody is listening.
 
+An event tells other modules what happened. It can't ask them anything: see [when an event is not enough](#when-an-event-is-not-enough).
+
 The package tree is the map:
 
     utils/events/
@@ -61,3 +63,13 @@ live view.
 Scheduler task payloads (`TaskDescriptor`) are deliberately NOT events — they are private
 infrastructure plumbing and stay on raw circe. The rule: **domain event crossing a boundary →
 `derives EventCodec`; private plumbing → raw circe.**
+
+## When an event is not enough
+
+When something one module does involves another module, ask in this order:
+
+1. **Does the caller need an answer to go on?** Then it has to call. It uses the other module's repository, or, when the other module already depends on this one, a [port](module-anatomy.md#ports-when-the-dependency-would-point-the-wrong-way). "May this account be deleted while the user still sells something?" is a question, and an event can't answer it.
+2. **Would a delay let someone see or do something wrong?** Then the other module has to act in the same transaction, through a port that returns `DBInTransaction`. Removing a member who must lose access at that moment is such a case. This is the exception, and the pull request says what goes wrong in the delay: the two modules now fail together, and the caller holds its locks while the other one works.
+3. **Otherwise, publish to the outbox.** `UserAccountDeleted` works this way: the account is gone at once, and `auction` cancels the seller's auctions a moment later, with retries if that fails. The publisher doesn't know who reacts, and a new reaction doesn't change it.
+
+A port that only tells another module to do something, and ignores what comes back, is usually an event.

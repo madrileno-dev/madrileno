@@ -16,7 +16,8 @@ object Extractor {
       modules.value,
       files,
       ownership,
-      eventTypes
+      eventTypes,
+      Ports.explanations(modules.value, files, ownership, input.rootPackage)
     )
     val cycles     = Cycles.warnings(modules.value, wiring.value, references)
     val tables     = TableExtractor.extract(files, input.migrations, ownership)

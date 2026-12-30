@@ -264,14 +264,16 @@ Without `--diff`, the Mermaid output is the whole map with the current metrics, 
 Arrows between modules are labelled with the kind of dependency:
 - **`wires`** lists the cake members one module takes from the other, such as `wires userRepository`.
 - **`imports`** lists the other module's packages it imports types from: `domain`, or `module` for its root package. An event type names its package too, such as `imports services`, and so does a wired type on an arrow that doesn't wire it, which happens in a diff when only the import is new.
+- **`implements`** names the [ports](module-anatomy.md#ports-when-the-dependency-would-point-the-wrong-way) of the other module that this one implements, such as `implements AccountObligations`. In a diff, a newly implemented port gets an arrow of its own. It's worth asking in review whether the port needs an answer, or [should be an event](events.md#when-an-event-is-not-enough).
 - **`uses`** names types from the other module's `services`, `repositories`, `routers` or `gateways` that wiring doesn't explain, such as `uses PriceCalculator` for a helper object taken from another module's `services`. In a diff, a type newly used next to ones the arrow already uses gets an arrow of its own, like a newly wired member.
 
 Several things count as explained:
 - a wired member's type, its supertypes, and the types in their public method signatures and public fields, meaning `val`s and `var`s in the body or the constructor and a case class's fields, such as a result type a wired service returns
 - a wildcard import of their package
 - event types, wherever they live, since events are how modules are meant to talk
+- a port the module implements, and the types in its public method signatures. A trait counts as a port when the other module's trait asks for it as an abstract member, or asks for a type that is made of it, such as `AccountChecks` whose constructor or companion takes `AccountCheck`s. A module that uses another's port without implementing it, or imports it with a wildcard, is still a `uses`
 
-So `uses` marks a module reaching into another module's internals around the cake, which is worth a look in review. The arrow is thick when those internals include repositories. The template has none. In the details panel, each reference says whether wiring or an event explains it.
+So `uses` marks a module reaching into another module's internals around the cake, which is worth a look in review. The arrow is thick when those internals include repositories. The template has none. In the details panel, each reference says whether wiring, an event, a port or a port's signature explains it.
 
 ### Metrics
 

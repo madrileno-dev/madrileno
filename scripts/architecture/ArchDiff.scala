@@ -187,7 +187,10 @@ object ArchDiff {
 
   def isUse(reference: Reference): Boolean = Layers.Internal(reference.layer) && reference.explainedBy.isEmpty
 
-  def referenceLabel(reference: Reference): String = if (isUse(reference)) s"${reference.layer}.${reference.symbol}" else reference.layer
+  def isPort(reference: Reference): Boolean = reference.explainedBy.contains(Explanation.Port)
+
+  def referenceLabel(reference: Reference): String =
+    if (isUse(reference) || isPort(reference)) s"${reference.layer}.${reference.symbol}" else reference.layer
 
   def edges(model: ArchModel): Set[Edge] = {
     val wirings = model.wirings.collect { case Wiring(member, consumer, Provider.FromModule(provider)) =>

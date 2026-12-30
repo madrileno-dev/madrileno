@@ -175,8 +175,17 @@ object GraphView {
       .map(e => s"as ${e.edge.label}")
       .distinct
     val wired   = labels(EdgeKind.Wiring).nonEmpty
+    val ports   = references.filter(ArchDiff.isPort).map(_.symbol).distinct.sorted
     val imports = references
-      .filter(r => !ArchDiff.isUse(r) && (!Layers.Internal(r.layer) || r.explainedBy.contains(Explanation.Event) || !wired))
+      .filter(r =>
+        r.explainedBy match {
+          case Some(Explanation.Port)      => false
+          case Some(Explanation.Event)     => true
+          case Some(Explanation.Wiring)    => !Layers.Internal(r.layer) || !wired
+          case Some(Explanation.Signature) => !Layers.Internal(r.layer) || ports.isEmpty
+          case None                        => !Layers.Internal(r.layer)
+        }
+      )
       .map(_.layer)
       .distinct
       .sorted
@@ -192,6 +201,7 @@ object GraphView {
     List(
       Option.when(wired)(s"wires ${labels(EdgeKind.Wiring).mkString(", ")}"),
       Option.when(imports.nonEmpty)(s"imports ${imports.mkString(", ")}"),
+      Option.when(ports.nonEmpty)(s"implements ${named(ports)}"),
       Option.when(uses.nonEmpty)(s"uses ${named(uses)}"),
       Option.when(events.nonEmpty)(s"event ${named(events)}")
     ).flatten.++(consumers).mkString(" · ")

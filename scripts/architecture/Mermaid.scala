@@ -314,7 +314,8 @@ object Mermaid {
               case "given" => "the givens of"
               case symbol  => s"`$symbol` from"
             }
-            s"$when ${if (ArchDiff.isUse(r)) "uses" else "imports"} $what ${r.to}${if (r.layer == "module") "" else s" ${r.layer}"}"
+            val verb = if (ArchDiff.isPort(r)) "implements" else if (ArchDiff.isUse(r)) "uses" else "imports"
+            s"$when $verb $what ${r.to}${if (r.layer == "module") "" else s" ${r.layer}"}"
           }
         }
       }

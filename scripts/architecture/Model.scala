@@ -95,7 +95,7 @@ final case class Reference(
     derives ReadWriter
 
 enum Explanation derives ReadWriter {
-  case Wiring, Event
+  case Wiring, Event, Port, Signature
 }
 
 final case class Site(

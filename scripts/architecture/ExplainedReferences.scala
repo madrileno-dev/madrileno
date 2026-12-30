@@ -16,7 +16,8 @@ object ExplainedReferences {
     modules: List[Module],
     files: List[ParsedFile],
     ownership: Ownership,
-    eventTypes: Set[String]
+    eventTypes: Set[String],
+    ports: Map[(String, String, String), Explanation]
   ): List[Reference] = {
     val definitions = files.flatMap { file =>
       ownership.ownerOf(file.pkg) match {
@@ -58,7 +59,7 @@ object ExplainedReferences {
       val explanation     =
         if (types(reference.symbol) || (reference.symbol == "*" && layers(reference.layer))) Some(Explanation.Wiring)
         else if (eventTypes(reference.symbol)) Some(Explanation.Event)
-        else None
+        else ports.get((reference.from, reference.to, reference.symbol))
       reference.copy(explainedBy = explanation)
     }
   }
@@ -79,7 +80,7 @@ object ExplainedReferences {
     typeNames(fields.flatMap(_.decltpe))
   }
 
-  private def signatureTypes(template: Template): List[String] =
+  def signatureTypes(template: Template): List[String] =
     Trees.members(template).flatMap {
       case d: Defn.Def if isPublic(d.mods) => typeNames(d.paramClauseGroups.flatMap(_.paramClauses.flatMap(_.values.flatMap(_.decltpe))) ++ d.decltpe)
       case d: Decl.Def if isPublic(d.mods) => typeNames(d.paramClauseGroups.flatMap(_.paramClauses.flatMap(_.values.flatMap(_.decltpe))) :+ d.decltpe)
@@ -90,7 +91,7 @@ object ExplainedReferences {
       case _                               => Nil
     }
 
-  private def typeNames(types: List[Type]): List[String] = types.flatMap(_.collect { case Type.Name(name) => name })
+  def typeNames(types: List[Type]): List[String] = types.flatMap(_.collect { case Type.Name(name) => name })
 
   private def isPublic(mods: List[Mod]): Boolean = mods.forall {
     case _: Mod.Private | _: Mod.Protected => false
@@ -102,5 +103,5 @@ object ExplainedReferences {
     if (next == names) names else withSupertypes(next, definitions)
   }
 
-  private def identifiers(tpe: String): List[String] = """[A-Za-z_][A-Za-z0-9_]*""".r.findAllIn(tpe).toList
+  def identifiers(tpe: String): List[String] = """[A-Za-z_][A-Za-z0-9_]*""".r.findAllIn(tpe).toList
 }

@@ -105,6 +105,35 @@ A few things to keep in mind:
 - Match the type exactly. If the owner exposes `lazy val userRepository: UserRepository`, the consumer must declare the same type — not a supertype, not an alias.
 - Don't expose internal services (e.g. an `AuctionService` that another module calls into). That's a sign two modules want to be one. Repositories cross module boundaries because they're the data layer; services are the seam where features start to fuse.
 
+### Ports: when the dependency would point the wrong way
+
+`auction` depends on `user`. Suppose `user` had to refuse to delete an account while its owner still has open auctions. If it used `AuctionRepository`, the two modules would depend on each other. Instead `user` says what it needs to know, as a trait in its own `services`, and `auction` implements it. Such a trait is a port:
+
+```scala
+// user/services/AccountObligations.scala
+trait AccountObligations {
+  def hasOpen(userId: UserId): DBInTransaction[Boolean]
+}
+
+// auction/services/SellerObligations.scala
+class SellerObligations(auctionRepository: AuctionRepository) extends AccountObligations {
+  override def hasOpen(userId: UserId): DBInTransaction[Boolean] = auctionRepository.listOpenBySeller(userId).map(_.nonEmpty)
+}
+```
+
+`UserModule` declares `lazy val accountObligations: AccountObligations`, `AuctionModule` provides `lazy val sellerObligations: SellerObligations = wire[SellerObligations]`, and `ApplicationLoader` joins them:
+
+```scala
+lazy val accountObligations: AccountObligations = sellerObligations
+```
+
+- **Join them in `ApplicationLoader`.** If `AuctionModule` provided `accountObligations` itself, `UserModule` would be wired to `AuctionModule`, and the architecture map would report a cycle.
+- **The module that asks owns the port**, and names it after what it needs, not after who answers. Another module with the same question declares a port of its own.
+- **The types in its signatures are ids and values from `domain`**, since the implementing module imports them.
+- **A port asks a question.** To tell other modules that something happened, publish an event. [When an event is not enough](events.md#when-an-event-is-not-enough) says how to choose.
+
+### Adding a provider
+
 It's three small pieces:
 
 1. **Define the trait.** A provider is a small `trait` declaring what a module contributes — usually one method. If it belongs to a category that has several shapes (routes, tasks), put it next to the others (`utils.http.ApplicationRouteProvider` for HTTP-shaped, `utils.task.ApplicationTaskProvider` for task-shaped, …) so the umbrella file has them together. A standalone provider (like `MailPreviewProvider` or `LifecycleProvider`) just lives on its own.

@@ -126,6 +126,40 @@ class MermaidSuite extends munit.FunSuite {
     assertEquals(GraphView.full(ArchDiff.full(model, "h"), Level.Modules).edges.map(_.label), List("wires userRepository · uses A, B, C, +2 more"))
   }
 
+  private def portModel(ports: String*): ArchModel = {
+    val implementations = ports.map(port => s"class Stock$port extends $port").mkString("\n")
+    val imports         = if (ports.isEmpty) "" else s"import app.shop.services.{UsageKind, ${ports.mkString(", ")}}\n"
+    Extractor.extract(
+      Fixtures.project(
+        Fixtures.src("main/ApplicationLoader.scala", "package app.main\nclass ApplicationLoader extends ShopModule with StockModule"),
+        Fixtures.src(
+          "shop/ShopModule.scala",
+          "package app.shop\ntrait ShopModule {\n  lazy val orderUsage: OrderUsage\n  lazy val orderCleanup: OrderCleanup\n}"
+        ),
+        Fixtures.src(
+          "shop/services/Ports.scala",
+          "package app.shop.services\nenum UsageKind { case Parcels }\ntrait OrderUsage { def of(id: Id): DB[UsageKind] }\ntrait OrderCleanup { def clean(id: Id): DB[Unit] }"
+        ),
+        Fixtures.src("stock/StockModule.scala", "package app.stock\nimport app.shop.domain.OrderId\ntrait StockModule"),
+        Fixtures.src("stock/services/Stock.scala", s"package app.stock.services\n${imports}class StockService\n$implementations")
+      )
+    )
+  }
+
+  test("an arrow names the ports a module implements, without the types in their signatures") {
+    def labels(model: ArchModel) = GraphView.full(ArchDiff.full(model, "h"), Level.Modules).edges.map(_.label)
+    assertEquals(labels(portModel("OrderUsage")), List("imports domain · implements OrderUsage"))
+    assertEquals(labels(portModel("OrderUsage", "OrderCleanup")), List("imports domain · implements OrderCleanup, OrderUsage"))
+  }
+
+  test("a port newly implemented next to another gets an arrow and a line of its own in a diff") {
+    val diff  = ArchDiff.compare(portModel("OrderUsage"), portModel("OrderUsage", "OrderCleanup"), "b", "h")
+    val edges = GraphView.changes(diff, Level.Modules, collapse = false).edges.map(e => e.label -> e.status)
+    assertEquals(edges, List("implements OrderCleanup" -> Status.Added, "imports domain · implements OrderUsage" -> Status.Unchanged))
+    val text = Mermaid.render(diff)
+    assert(text.contains("- stock: now implements `OrderCleanup` from shop services"), text)
+  }
+
   test("the diagram uses the Madrileño palette and credits it") {
     assert(out.contains("    primaryTextColor: \"#1e1e24\""), out)
     assert(out.contains("    clusterBkg: \"#f5f1ea\""), out)
