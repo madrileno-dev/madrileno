@@ -70,6 +70,38 @@ Acquisition starts a lifecycle; it does not wait for it to become *ready*. A `.b
 
 A module mixes in only what it contributes. The auction module mixes in six providers; `HealthCheckModule` mixes in only `RouteProvider` and `LifecycleProvider`, the latter for the readiness check's background loop.
 
+### Adding a provider
+
+It's three small pieces:
+
+1. **Define the trait.** A provider is a small `trait` declaring what a module contributes — usually one method. If it belongs to a category that has several shapes (routes, tasks), put it next to the others (`utils.http.ApplicationRouteProvider` for HTTP-shaped, `utils.task.ApplicationTaskProvider` for task-shaped, …) so the umbrella file has them together. A standalone provider (like `MailPreviewProvider` or `LifecycleProvider`) just lives on its own.
+
+   ```scala
+   trait FeatureFlagProvider {
+     def featureFlags: List[FeatureFlag]
+   }
+   ```
+
+2. **Give it a default so the `super.<thing>` chain terminates.** For a category with an umbrella, the umbrella trait extends every provider in the category and supplies the no-op default; `ApplicationLoader` extends the umbrella.
+
+   ```scala
+   trait ApplicationFeatureProvider extends FeatureFlagProvider {
+     override def featureFlags: List[FeatureFlag] = Nil
+   }
+   ```
+
+   A standalone provider has no umbrella — it inlines the default on the trait itself, and `ApplicationLoader` mixes the provider in directly.
+
+   ```scala
+   trait LifecycleProvider {
+     def lifecycles: List[Resource[IO, Unit]] = Nil
+   }
+   ```
+
+3. **Wire the contributions somewhere they get used.** A provider only matters if something downstream consumes it. For routes that's `routes(wsb)` in `ApplicationLoader`; for tasks it's `scheduler.run(...)` in `Main`; for lifecycles it's `application.lifecycles.sequence_` in `Main`; for mail previews it's the `MailPreviewRouter` constructor. Find or add the consumer that walks the list.
+
+That's the whole pattern. The reason there aren't more providers in the template is that the existing nine (four route, three task, one mail preview, one lifecycle) cover almost every cross-cutting concern a typical web backend has.
+
 ## Dependencies
 
 The convention is to declare module-level dependencies as `val` (or `lazy val`, when initialization order matters) and given-providing context as `given`:
@@ -150,35 +182,3 @@ _ <- userRepository.anonymize(userId, now).seal.ensure(identity, DeleteAccountRe
 - **The module that asks owns the port**, and names it after what it needs, not after who answers. Another module with the same question declares a port of its own.
 - **The types in its signatures are ids and values from `domain`**, since the implementing module imports them.
 - **A port asks a question.** To tell other modules that something happened, publish an event.
-
-### Adding a provider
-
-It's three small pieces:
-
-1. **Define the trait.** A provider is a small `trait` declaring what a module contributes — usually one method. If it belongs to a category that has several shapes (routes, tasks), put it next to the others (`utils.http.ApplicationRouteProvider` for HTTP-shaped, `utils.task.ApplicationTaskProvider` for task-shaped, …) so the umbrella file has them together. A standalone provider (like `MailPreviewProvider` or `LifecycleProvider`) just lives on its own.
-
-   ```scala
-   trait FeatureFlagProvider {
-     def featureFlags: List[FeatureFlag]
-   }
-   ```
-
-2. **Give it a default so the `super.<thing>` chain terminates.** For a category with an umbrella, the umbrella trait extends every provider in the category and supplies the no-op default; `ApplicationLoader` extends the umbrella.
-
-   ```scala
-   trait ApplicationFeatureProvider extends FeatureFlagProvider {
-     override def featureFlags: List[FeatureFlag] = Nil
-   }
-   ```
-
-   A standalone provider has no umbrella — it inlines the default on the trait itself, and `ApplicationLoader` mixes the provider in directly.
-
-   ```scala
-   trait LifecycleProvider {
-     def lifecycles: List[Resource[IO, Unit]] = Nil
-   }
-   ```
-
-3. **Wire the contributions somewhere they get used.** A provider only matters if something downstream consumes it. For routes that's `routes(wsb)` in `ApplicationLoader`; for tasks it's `scheduler.run(...)` in `Main`; for lifecycles it's `application.lifecycles.sequence_` in `Main`; for mail previews it's the `MailPreviewRouter` constructor. Find or add the consumer that walks the list.
-
-That's the whole pattern. The reason there aren't more providers in the template is that the existing nine (four route, three task, one mail preview, one lifecycle) cover almost every cross-cutting concern a typical web backend has.
