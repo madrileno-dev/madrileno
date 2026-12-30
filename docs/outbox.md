@@ -44,7 +44,7 @@ transactor.inTransaction {
 }
 ```
 
-`publishTransactionally` is `DBInTransaction`, so the compiler forces you into a transaction: the event, its ledger rows, and its delivery tasks commit atomically with your state change, or none of it does. Publish only when a transition actually happened (the account-deletion flow publishes only when `anonymize` reports a transition) — that is what makes redelivered *commands* produce exactly one *event*.
+`publishTransactionally` is `DBInTransaction`, so the compiler forces you into a transaction: the event, its ledger rows, and its delivery tasks commit atomically with your state change, or none of it does. Publish only when a transition actually happened (the account-deletion flow publishes only when it finds the account not yet deleted, and locks it) — that is what makes redelivered *commands* produce exactly one *event*.
 
 Fan-out happens at publish time against the consumers registered in this process; consumers that only exist in a newer deploy are repaired by recovery (see below).
 

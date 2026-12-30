@@ -94,7 +94,7 @@ trait AuctionModule
     super.outboxSubscriptions :+ OutboxSubscription[UserAccountDeleted]("auction")(auctionAccountCleanupService.onAccountDeleted)
   }
 
-  override def accountObligations: List[AccountObligations] = {
+  override abstract def accountObligations: List[AccountObligations] = {
     super.accountObligations :+ wire[HighestBidObligations]
   }
 

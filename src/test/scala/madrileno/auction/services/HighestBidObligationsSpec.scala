@@ -1,7 +1,7 @@
 package madrileno.auction.services
 
-import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.IO
+import cats.effect.testing.scalatest.AsyncIOSpec
 import io.circe.Json
 import madrileno.auction.domain.*
 import madrileno.auction.repositories.{AuctionRepository, BidRepository}

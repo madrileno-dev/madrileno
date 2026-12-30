@@ -60,15 +60,17 @@ A provider is a tiny trait with one or two abstract methods. Modules mix them in
 | `OneTimeTaskProvider`     | Tasks scheduled in response to events (analyze, send mail, …)        | `def oneTimeTasks: List[OneTimeTask[?]]`        |
 | `CustomTaskProvider`      | Tasks that compute their next run dynamically                        | `def customTasks: List[CustomTask[?]]`          |
 | `MailPreviewProvider`     | Renderable email previews for the dev-mode `/admin/mail-previews` UI | `def mailPreviews: List[MailPreview]`           |
+| `OutboxSubscriptionProvider` | Reactions to outbox events                                        | `def outboxSubscriptions: List[OutboxSubscription]` |
+| `AccountObligationsProvider` | Reasons an account can't be deleted yet, a [port](#ports-when-the-dependency-would-point-the-wrong-way) of `user` | `def accountObligations: List[AccountObligations]` |
 | `LifecycleProvider`       | Background processes / startup–shutdown effects that run for the app's lifetime | `def lifecycles: List[Resource[IO, Unit]]`      |
 
-Most providers are grouped under an `Application…` umbrella. `ApplicationRouteProvider` extends the four route providers and supplies `RouteDirectives.reject` as the default. `ApplicationTaskProvider` extends the three task providers and supplies `Nil`. `MailPreviewProvider` and `LifecycleProvider` stand on their own and inline `Nil` as their default. `ApplicationLoader` mixes them all in, so the chain always terminates cleanly even if no module implements a given provider.
+Most providers are grouped under an `Application…` umbrella. `ApplicationRouteProvider` extends the four route providers and supplies `RouteDirectives.reject` as the default. `ApplicationTaskProvider` extends the three task providers and supplies `Nil`. The others stand on their own and inline `Nil` as their default. `ApplicationLoader` mixes them all in, so the chain always terminates cleanly even if no module implements a given provider.
 
 A `LifecycleProvider` contribution is a `Resource[IO, Unit]` — acquire at boot, release at shutdown. `Main` runs them (`application.lifecycles.sequence_`) inside its resource scope, after the runtimes are up and before the HTTP server binds. Use it for a module's app-lifetime background work: the outbox recovery loop and the feature-flag cache-invalidation subscription are the two worked examples. Keep them independent of each other; if one needs another to be running first, compose that ordering inside a single `Resource`. Their release shares the 10-second shutdown limit with the scheduler and the database pool ([deployment](deployment.md#graceful-shutdown)), so don't rely on a long release to finish.
 
 Acquisition starts a lifecycle; it does not wait for it to become *ready*. A `.background` contribution forks its fiber and returns immediately, so the server can bind before, say, an event-bus subscription has actually registered. Treat lifecycles as fail-open: the feature-flag invalidation tolerates a brief startup window where a peer update is missed and the cache falls back to its TTL. If a contribution genuinely must be ready before boot proceeds, encode that wait in the `Resource`'s acquire step rather than assuming acquisition implies readiness.
 
-A module mixes in only what it contributes. The auction module mixes in eight providers; `HealthCheckModule` mixes in only `RouteProvider` and `LifecycleProvider`, the latter for the readiness check's background loop.
+A module mixes in only what it contributes. The auction module mixes in most of them; `HealthCheckModule` mixes in only `RouteProvider` and `LifecycleProvider`, the latter for the readiness check's background loop.
 
 ### Adding a provider
 
@@ -100,7 +102,7 @@ It's three small pieces:
 
 3. **Wire the contributions somewhere they get used.** A provider only matters if something downstream consumes it. For routes that's `routes(wsb)` in `ApplicationLoader`; for tasks it's `scheduler.run(...)` in `Main`; for lifecycles it's `application.lifecycles.sequence_` in `Main`; for mail previews it's the `MailPreviewRouter` constructor. Find or add the consumer that walks the list.
 
-That's the whole pattern. The reason there aren't more providers in the template is that the existing nine (four route, three task, one mail preview, one lifecycle) cover almost every cross-cutting concern a typical web backend has.
+That's the whole pattern. The template doesn't have more providers because these cover almost every cross-cutting concern a typical web backend has.
 
 ## Dependencies
 
@@ -146,7 +148,7 @@ Deleting an account is an example. Whoever holds the highest bid in an open auct
 ```scala
 // user/services/AccountObligations.scala
 trait AccountObligations {
-  def hasOpen(userId: UserId): DB[Boolean]
+  def open(userId: UserId): DB[List[AccountObligation]]
 }
 
 trait AccountObligationsProvider {
@@ -159,11 +161,16 @@ trait AccountObligationsProvider {
 ```scala
 // auction/services/HighestBidObligations.scala
 class HighestBidObligations(bidRepository: BidRepository) extends AccountObligations {
-  override def hasOpen(userId: UserId): DB[Boolean] = bidRepository.hasHighestBidInOpenAuction(userId)
+  override def open(userId: UserId): DB[List[AccountObligation]] =
+    bidRepository.hasHighestBidInOpenAuction(userId).map(Option.when(_)(HighestBid).toList)
+}
+
+object HighestBidObligations {
+  private val HighestBid = AccountObligation("highest-bid-in-open-auction")
 }
 
 // auction/AuctionModule.scala, which extends AccountObligationsProvider
-override def accountObligations: List[AccountObligations] = {
+override abstract def accountObligations: List[AccountObligations] = {
   super.accountObligations :+ wire[HighestBidObligations]
 }
 ```
@@ -173,7 +180,7 @@ override def accountObligations: List[AccountObligations] = {
 ```scala
 // user/services/UserService.scala, in deleteAccount
 _ <- userRepository.findForUpdate(userId).valueOr[DeleteAccountResult](DeleteAccountResult.AlreadyDeleted)
-_ <- accountObligations.existsM(_.hasOpen(userId)).seal.ensure(!_, DeleteAccountResult.HasOpenObligations)
+_ <- accountObligations.flatTraverse(_.open(userId)).seal.ensureOr(_.isEmpty, DeleteAccountResult.HasOpenObligations(_))
 _ <- userRepository.anonymize(userId, now).seal
 ```
 
@@ -181,8 +188,9 @@ _ <- userRepository.anonymize(userId, now).seal
 
 - **An answer nobody gave goes unnoticed.** Without contributions the list is empty, and the account is deleted. `ProviderContributionsSpec` finds a module that drops the others' answers, but not one that forgot its own, so test each refusal through the whole application, like `HighestBidObligationsSpec`. The specs of the module that asks use `StubAccountObligations`, so they don't depend on who answers.
 - **When exactly one module must answer, leave the provider out.** `UserModule` declares `lazy val accountObligations: AccountObligations`, and the answering module defines it under the same name, like a repository. The application doesn't compile without an answer, or with two.
+- **When the answer is a refusal, let it carry the reason.** With a plain yes or no, the client can only say that something is open. `AccountObligation` belongs to `user`, but it's a code and not an enum, since an enum would list what other modules do. The 409 has the codes of all modules in `obligations`, and the app translates them, as it does error codes. So a code is kebab-case, never text for people, and doesn't change once clients know it. The contract can't list the codes, so the app needs a general message for one it doesn't know.
 - **Ask for as little as the answer needs.** `DB` is enough to read, and inside `inTransaction` it reads in the caller's transaction. Use `DBInTransaction` for a port that writes or locks, and `IO` for one that doesn't use the database.
-- **Lock what the answer depends on.** A transaction alone doesn't stop a bid from arriving between the question and the commit. So both sides lock the user's row before they look: `deleteAccount` with `findForUpdate`, and `placeBid` with `findForKeyShare`, which lets one person's bids run side by side but not next to the deletion. Whoever comes second waits, and then sees what the first one did.
+- **Lock what the answer depends on.** A transaction alone doesn't stop a bid from arriving between the question and the commit. So both sides lock the user's row before they look: `deleteAccount` with `findForUpdate`, and `placeBid` with `findForShare`, which lets one person's bids run side by side, but waits for any write to the user. Whoever comes second waits, and then sees what the first one did.
 - **The module that asks owns the port**, and names it after what it needs, not after who answers. Another module with the same question declares a port of its own.
 - **The types in its signatures are ids and values from `domain`**, since the implementing module imports them.
 - **A port asks a question.** To tell other modules that something happened, publish an event.
