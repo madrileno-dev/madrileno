@@ -112,12 +112,12 @@ A few things to keep in mind:
 ```scala
 // user/services/AccountObligations.scala
 trait AccountObligations {
-  def hasOpen(userId: UserId): DBInTransaction[Boolean]
+  def hasOpen(userId: UserId): DB[Boolean]
 }
 
 // auction/services/SellerObligations.scala
 class SellerObligations(auctionRepository: AuctionRepository) extends AccountObligations {
-  override def hasOpen(userId: UserId): DBInTransaction[Boolean] = auctionRepository.listOpenBySeller(userId).map(_.nonEmpty)
+  override def hasOpen(userId: UserId): DB[Boolean] = auctionRepository.listOpenBySeller(userId).map(_.nonEmpty)
 }
 ```
 
@@ -135,7 +135,9 @@ _ <- userRepository.anonymize(userId, now).seal.ensure(identity, DeleteAccountRe
 lazy val accountObligations: AccountObligations = sellerObligations
 ```
 
-- **Join them in `ApplicationLoader`.** If `AuctionModule` provided `accountObligations` itself, `UserModule` would be wired to `AuctionModule`, and the architecture map would report a cycle.
+- **Join them in `ApplicationLoader`.** If `AuctionModule` provided `accountObligations` itself, `UserModule` would be wired to `AuctionModule`, and the architecture map would report a cycle. A second module that answers couldn't provide it too: the two definitions conflict.
+- **Several modules can answer.** Give the port a companion that combines its parts, such as `def all(parts: AccountObligations*): AccountObligations`, whose `hasOpen` is `parts.toList.existsM(_.hasOpen(userId))`. `ApplicationLoader` lists them, `AccountObligations.all(sellerObligations, legalHolds)`, and `UserService` doesn't change.
+- **Ask for as little as the answer needs.** `DB` is enough to read, and inside `inTransaction` it reads in the caller's transaction. Use `DBInTransaction` for a port that writes or locks, and `IO` for one that doesn't use the database. A transaction alone doesn't stop another request from opening an auction between the check and the commit; where that matters, both sides lock the same row.
 - **The module that asks owns the port**, and names it after what it needs, not after who answers. Another module with the same question declares a port of its own.
 - **The types in its signatures are ids and values from `domain`**, since the implementing module imports them.
 - **A port asks a question.** To tell other modules that something happened, publish an event. [When an event is not enough](events.md#when-an-event-is-not-enough) says how to choose.
