@@ -10,16 +10,18 @@ object Extractor {
     val events                 = EventExtractor.extract(files, ownership, input.rootPackage)
     val (topics, outboxEvents) = events.value
     val eventTypes             = (topics.map(_.eventType) ++ outboxEvents.map(_.typeName)).flatMap(name => name :: outerType(name).toList).toSet
+    val imported               = ReferenceExtractor.extract(files, ownership, input.rootPackage)
+    val wirings                = Ports.wirings(wiring.value, imported, modules.value, files, ownership)
     val references             = ExplainedReferences.mark(
-      ReferenceExtractor.extract(files, ownership, input.rootPackage),
-      wiring.value,
+      imported,
+      wirings,
       modules.value,
       files,
       ownership,
       eventTypes,
-      Ports.explanations(modules.value, files, ownership, input.rootPackage)
+      Ports.explanations(wirings, modules.value, files, ownership, input.rootPackage)
     )
-    val cycles     = Cycles.warnings(modules.value, wiring.value, references)
+    val cycles     = Cycles.warnings(modules.value, wirings, references)
     val tables     = TableExtractor.extract(files, input.migrations, ownership)
     val tasks      = TaskExtractor.extract(files, ownership)
     val tableDecls = tables.value
@@ -37,7 +39,7 @@ object Extractor {
             moduleImports = uses.getOrElse(module.id, Nil)
           )
       ),
-      wirings = wiring.value,
+      wirings = wirings,
       references = references,
       topics = topics,
       outboxEvents = outboxEvents,

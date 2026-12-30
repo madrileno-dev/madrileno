@@ -398,7 +398,7 @@ body.changed-only [data-status="unchanged"] { display: none; }
       const wiring = wirings.find(w => w.status !== 'Removed') || wirings[0];
       if (!wiring) return 'nothing';
       const provider = latest(wiring).provider;
-      return provider['$type'] === 'FromModule' ? provider.id : 'platform';
+      return provider.id || 'platform';
     };
     const membersOf = name => diff.members.filter(m => m.section === name);
     if (changedFiles.length) section('Code changed', changedFiles.map(path => [path, null, null]));

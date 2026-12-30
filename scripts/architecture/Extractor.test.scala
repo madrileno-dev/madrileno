@@ -120,7 +120,8 @@ class ExtractorSuite extends munit.FunSuite {
     assertEquals(ArchMetrics.of(model).cakeBypasses, 0)
   }
 
-  private def portProject(shopModule: String, more: SourceFile*): ArchModel =
+  private def portProject(shopModule: String, more: SourceFile*): ArchModel = {
+    val replaced = more.map(_.packagePath).toSet
     Extractor.extract(
       Fixtures.project(
         (List(
@@ -138,9 +139,10 @@ class ExtractorSuite extends munit.FunSuite {
             "package app.shop.services\ntrait OrderCheck {\n  def unmet(id: OrderId): DB[List[String]]\n}\nfinal class OrderChecks(parts: List[OrderCheck])\nobject OrderChecks {\n  def of(parts: OrderCheck*): OrderChecks = new OrderChecks(parts.toList)\n}"
           ),
           Fixtures.src("stock/StockModule.scala", "package app.stock\ntrait StockModule")
-        ) ++ more)*
+        ).filterNot(file => replaced(file.packagePath)) ++ more)*
       )
     )
+  }
 
   private def explanations(model: ArchModel): List[(String, Option[Explanation])] =
     model.references.map(r => r.symbol -> r.explainedBy).sortBy(_._1)
@@ -222,6 +224,86 @@ class ExtractorSuite extends munit.FunSuite {
       )
     )
     assertEquals(explanations(model), List("FileAccess" -> Some(Explanation.Port)))
+  }
+
+  private val checkProvider = Fixtures.src(
+    "shop/services/OrderCheckProvider.scala",
+    "package app.shop.services\ntrait OrderCheckProvider {\n  def orderChecks: List[OrderCheck] = Nil\n}"
+  )
+
+  private val stockChecks = List(
+    checkProvider,
+    Fixtures.src(
+      "stock/StockModule.scala",
+      "package app.stock\nimport app.shop.services.OrderCheckProvider\nimport app.stock.services.StockCheck\ntrait StockModule extends OrderCheckProvider {\n  override def orderChecks = super.orderChecks :+ wire[StockCheck]\n}"
+    ),
+    Fixtures.src(
+      "stock/services/StockCheck.scala",
+      "package app.stock.services\nimport app.shop.services.OrderCheck\nclass StockCheck extends OrderCheck {\n  def unmet(id: OrderId): DB[List[String]] = ???\n}"
+    )
+  )
+
+  test("a port that modules answer through a provider of the module that asks is explained, and so is the provider") {
+    val model = portProject(
+      "package app.shop\nimport app.shop.services.OrderCheckProvider\ntrait ShopModule extends AuthRouteProvider with OrderCheckProvider",
+      stockChecks*
+    )
+    assertEquals(explanations(model), List("OrderCheck" -> Some(Explanation.Port), "OrderCheckProvider" -> Some(Explanation.Signature)))
+    assertEquals(ArchMetrics.of(model).cakeBypasses, 0)
+  }
+
+  test("a provider that the module declaring it doesn't extend asks for nothing") {
+    assertEquals(
+      explanations(portProject("package app.shop\ntrait ShopModule extends AuthRouteProvider", stockChecks*)),
+      List("OrderCheck" -> None, "OrderCheckProvider" -> None)
+    )
+  }
+
+  private val definesUsage = List(
+    Fixtures.src("main/ApplicationLoader.scala", "package app.main\nclass ApplicationLoader extends ShopModule with StockModule"),
+    Fixtures.src(
+      "stock/StockModule.scala",
+      "package app.stock\nimport app.shop.services.OrderUsage\nimport app.stock.services.StockUsage\ntrait StockModule {\n  lazy val orderUsage: OrderUsage = wire[StockUsage]\n}"
+    ),
+    Fixtures.src(
+      "stock/services/StockUsage.scala",
+      "package app.stock.services\nimport app.shop.services.OrderUsage\nclass StockUsage extends OrderUsage"
+    )
+  )
+
+  test("a port that another module's trait defines doesn't make the module that asks depend on that module") {
+    val model =
+      portProject("package app.shop\nimport app.shop.services.OrderUsage\ntrait ShopModule {\n  lazy val orderUsage: OrderUsage\n}", definesUsage*)
+    assertEquals(model.wirings, List(Wiring("orderUsage", "shop", Provider.FromImplementation("stock"))))
+    assertEquals(explanations(model), List("OrderUsage" -> Some(Explanation.Port)))
+    assertEquals(ModuleGraph.of(model).pairs, List("stock" -> "shop"))
+    assertEquals(ArchDiff.edges(model).map(edge => edge.from -> edge.to), Set("module:stock" -> "module:shop"))
+    assertEquals(model.warnings, Nil)
+  }
+
+  test("a port that another module's trait implements in place is explained too") {
+    val model = portProject(
+      "package app.shop\nimport app.shop.services.OrderUsage\ntrait ShopModule {\n  lazy val orderUsage: OrderUsage\n}",
+      Fixtures.src("main/ApplicationLoader.scala", "package app.main\nclass ApplicationLoader extends ShopModule with StockModule"),
+      Fixtures.src(
+        "stock/StockModule.scala",
+        "package app.stock\nimport app.shop.services.OrderUsage\ntrait StockModule {\n  lazy val orderUsage: OrderUsage = id => IO.pure(Set.empty)\n}"
+      )
+    )
+    assertEquals(explanations(model), List("OrderUsage" -> Some(Explanation.Port)))
+  }
+
+  test("a member of the provider's own type is a dependency on the provider, also when the consumer declares a trait of that name") {
+    val model = portProject(
+      "package app.shop\nimport app.stock.domain.OrderUsage\ntrait ShopModule {\n  lazy val orderUsage: OrderUsage\n}",
+      Fixtures.src("main/ApplicationLoader.scala", "package app.main\nclass ApplicationLoader extends ShopModule with StockModule"),
+      Fixtures.src(
+        "stock/StockModule.scala",
+        "package app.stock\nimport app.stock.domain.OrderUsage\ntrait StockModule {\n  lazy val orderUsage: OrderUsage = new OrderUsage\n}"
+      ),
+      Fixtures.src("stock/domain/OrderUsage.scala", "package app.stock.domain\nclass OrderUsage")
+    )
+    assertEquals(model.wirings, List(Wiring("orderUsage", "shop", Provider.FromModule("stock"))))
   }
 
   test("an unclassified item found twice is listed and counted once") {

@@ -75,6 +75,7 @@ final case class Module(
 
 enum Provider derives ReadWriter {
   case FromModule(id: String)
+  case FromImplementation(id: String)
   case FromPlatform
 }
 

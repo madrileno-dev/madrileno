@@ -152,6 +152,44 @@ class MermaidSuite extends munit.FunSuite {
     assertEquals(labels(portModel("OrderUsage", "OrderCleanup")), List("imports domain · implements OrderCleanup, OrderUsage"))
   }
 
+  test("an arrow names a port answered through a provider, or defined in the module's trait, as implemented") {
+    def labels(
+      shop: String,
+      imported: String,
+      stock: String
+    ) = {
+      val model = Extractor.extract(
+        Fixtures.project(
+          Fixtures.src("main/ApplicationLoader.scala", "package app.main\nclass ApplicationLoader extends ShopModule with StockModule"),
+          Fixtures.src("shop/ShopModule.scala", s"package app.shop\ntrait ShopModule $shop"),
+          Fixtures.src(
+            "shop/services/OrderCheck.scala",
+            "package app.shop.services\ntrait OrderCheck { def unmet(id: Id): DB[Boolean] }\ntrait OrderCheckProvider { def orderChecks: List[OrderCheck] = Nil }"
+          ),
+          Fixtures.src("stock/StockModule.scala", s"package app.stock\nimport app.shop.services.$imported\ntrait StockModule $stock"),
+          Fixtures.src(
+            "stock/services/StockCheck.scala",
+            "package app.stock.services\nimport app.shop.services.OrderCheck\nclass StockCheck extends OrderCheck"
+          )
+        )
+      )
+      GraphView.full(ArchDiff.full(model, "h"), Level.Modules).edges.map(edge => (edge.from, edge.to, edge.label))
+    }
+    val implementsCheck = List(("module:stock", "module:shop", "implements OrderCheck"))
+    assertEquals(
+      labels(
+        "extends OrderCheckProvider",
+        "OrderCheckProvider",
+        "extends OrderCheckProvider {\n  override def orderChecks = super.orderChecks :+ wire[StockCheck]\n}"
+      ),
+      implementsCheck
+    )
+    assertEquals(
+      labels("{\n  lazy val orderCheck: OrderCheck\n}", "OrderCheck", "{\n  lazy val orderCheck: OrderCheck = wire[StockCheck]\n}"),
+      implementsCheck
+    )
+  }
+
   test("a port newly implemented next to another gets an arrow and a line of its own in a diff") {
     val diff  = ArchDiff.compare(portModel("OrderUsage"), portModel("OrderUsage", "OrderCleanup"), "b", "h")
     val edges = GraphView.changes(diff, Level.Modules, collapse = false).edges.map(e => e.label -> e.status)
