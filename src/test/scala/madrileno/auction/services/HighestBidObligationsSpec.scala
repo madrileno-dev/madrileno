@@ -10,7 +10,7 @@ import madrileno.user.domain.{AuthContext, User}
 import org.http4s.circe.*
 import org.http4s.headers.Authorization
 import org.http4s.server.websocket.WebSocketBuilder2
-import org.http4s.{AuthScheme, Credentials, Method, Request, Status, Uri}
+import org.http4s.{AuthScheme, Credentials, Method, Request, Response, Status, Uri}
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
 import pl.iterators.stir.server.ToHttpRoutes
@@ -43,15 +43,17 @@ class HighestBidObligationsSpec extends AsyncWordSpec with AsyncIOSpec with Matc
     amount: Int
   ): Bid = TestData.bid(auctionId = auction.id, bidderId = bidder.id, amount = Price(BigDecimal(amount)))
 
-  private def send(request: Request[IO], user: User): IO[Status] =
+  private def send(request: Request[IO], user: User): IO[Response[IO]] =
     for {
       routes <- WebSocketBuilder2[IO].map(application.routes(_).toHttpRoutes)
       token = Credentials.Token(AuthScheme.Bearer, validJwt(AuthContext(user)))
-      status <- routes.orNotFound.run(request.putHeaders(Authorization(token))).map(_.status)
-    } yield status
+      response <- routes.orNotFound.run(request.putHeaders(Authorization(token)))
+    } yield response
 
-  private def deleteAccount(user: User): IO[Status] =
+  private def requestDeletion(user: User): IO[Response[IO]] =
     send(Request[IO](Method.DELETE, Uri.unsafeFromString("/v1/users/me")), user)
+
+  private def deleteAccount(user: User): IO[Status] = requestDeletion(user).map(_.status)
 
   private def placeBid(
     user: User,
@@ -61,7 +63,7 @@ class HighestBidObligationsSpec extends AsyncWordSpec with AsyncIOSpec with Matc
     send(
       Request[IO](Method.POST, Uri.unsafeFromString(s"/v1/auctions/${auction.id}/bids")).withEntity(Json.obj("amount" -> Json.fromInt(amount))),
       user
-    )
+    ).map(_.status)
 
   private def exists(user: User): IO[Boolean] =
     application.transactor.inSession(application.userRepository.find(user.id)).map(_.isDefined)
@@ -93,6 +95,16 @@ class HighestBidObligationsSpec extends AsyncWordSpec with AsyncIOSpec with Matc
         deleted <- deleteAccount(leader)
         left    <- exists(leader)
       } yield (refused, kept, deleted, left) shouldBe (Status.Conflict, true, Status.NoContent, false)
+    }
+
+    "be refused with the reason" in {
+      for {
+        leader   <- seedUser
+        auction  <- seedAuction()
+        _        <- placeBid(leader, auction, 150)
+        response <- requestDeletion(leader)
+        body     <- response.as[Json]
+      } yield body.hcursor.get[List[String]]("obligations") shouldBe Right(List("highest-bid-in-open-auction"))
     }
 
     "work for the winner of a closed auction" in {

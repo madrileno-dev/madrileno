@@ -5,6 +5,7 @@ import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.{Clock, IO}
 import io.opentelemetry.api.OpenTelemetry
 import madrileno.support.{StubAccountObligations, TestData, TestGivens, TestTransactor}
+import madrileno.user.domain.AccountObligation
 import madrileno.user.repositories.UserRepository
 import madrileno.utils.events.outbox.*
 import madrileno.utils.observability.TelemetryContext
@@ -68,15 +69,20 @@ class UserServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with 
       }
     }
 
-    "deleteAccount keeps the account and publishes nothing when any module reports an open obligation" in {
-      val user = TestData.user()
+    "deleteAccount keeps the account, publishes nothing, and names every open obligation of every module" in {
+      val user      = TestData.user()
+      val invoice   = AccountObligation("unpaid-invoice")
+      val contract  = AccountObligation("running-contract")
+      val shipment  = AccountObligation("open-shipment")
+      val billing   = new StubAccountObligations(user.id -> invoice, user.id -> contract)
+      val warehouse = new StubAccountObligations(user.id -> shipment)
       for {
         _      <- transactor.inSession(userRepository.create(user, now))
-        result <- serviceAsking(new StubAccountObligations(), new StubAccountObligations(user.id)).deleteAccount(user.id)
+        result <- serviceAsking(billing, new StubAccountObligations(), warehouse).deleteAccount(user.id)
         events <- transactor.inSession(outboxRepository.findByAggregate("user", user.id.unwrap))
         found  <- transactor.inSession(userRepository.find(user.id))
       } yield {
-        result shouldBe DeleteAccountResult.HasOpenObligations
+        result shouldBe DeleteAccountResult.HasOpenObligations(List(invoice, contract, shipment))
         events shouldBe empty
         found.map(_.emailAddress) shouldBe Some(user.emailAddress)
       }
@@ -86,7 +92,10 @@ class UserServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with 
       val user = TestData.user()
       for {
         _      <- transactor.inSession(userRepository.create(user, now))
-        result <- serviceAsking(new StubAccountObligations(), new StubAccountObligations(TestData.randomUserId())).deleteAccount(user.id)
+        result <- serviceAsking(
+                    new StubAccountObligations(),
+                    new StubAccountObligations(TestData.randomUserId() -> AccountObligation("unpaid-invoice"))
+                  ).deleteAccount(user.id)
       } yield result shouldBe DeleteAccountResult.Deleted
     }
 
@@ -95,7 +104,7 @@ class UserServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with 
       for {
         _      <- transactor.inSession(userRepository.create(user, now))
         _      <- service.deleteAccount(user.id)
-        second <- serviceAsking(new StubAccountObligations(user.id)).deleteAccount(user.id)
+        second <- serviceAsking(new StubAccountObligations(user.id -> AccountObligation("unpaid-invoice"))).deleteAccount(user.id)
       } yield second shouldBe DeleteAccountResult.AlreadyDeleted
     }
   }

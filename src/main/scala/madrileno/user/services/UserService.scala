@@ -2,7 +2,7 @@ package madrileno.user.services
 
 import cats.effect.{Clock, IO}
 import cats.syntax.all.*
-import madrileno.user.domain.{User, UserAccountDeleted, UserId}
+import madrileno.user.domain.{AccountObligation, User, UserAccountDeleted, UserId}
 import madrileno.user.repositories.UserRepository
 import madrileno.utils.db.transactor.Transactor
 import madrileno.utils.events.outbox.Outbox
@@ -27,17 +27,19 @@ class UserService(
         (for {
           now <- Clock[IO].realTimeInstant.seal
           _   <- userRepository.findForUpdate(userId).valueOr[DeleteAccountResult](DeleteAccountResult.AlreadyDeleted)
-          _   <- accountObligations.existsM(_.hasOpen(userId)).seal.ensure(!_, DeleteAccountResult.HasOpenObligations)
+          _   <- accountObligations.flatTraverse(_.open(userId)).seal.ensureOr(_.isEmpty, DeleteAccountResult.HasOpenObligations(_))
           _   <- userRepository.anonymize(userId, now).seal
           _   <- outbox.publishTransactionally(UserAccountDeleted(userId)).seal
         } yield DeleteAccountResult.Deleted).run
       }
       .flatTap {
-        case DeleteAccountResult.Deleted                                                 => logger.info(s"account deleted: $userId")
-        case DeleteAccountResult.AlreadyDeleted | DeleteAccountResult.HasOpenObligations => IO.unit
+        case DeleteAccountResult.Deleted                                                    => logger.info(s"account deleted: $userId")
+        case DeleteAccountResult.AlreadyDeleted | _: DeleteAccountResult.HasOpenObligations => IO.unit
       }
 }
 
 enum DeleteAccountResult {
-  case Deleted, AlreadyDeleted, HasOpenObligations
+  case Deleted
+  case AlreadyDeleted
+  case HasOpenObligations(obligations: List[AccountObligation])
 }

@@ -1,10 +1,16 @@
 package madrileno.auction.services
 
 import madrileno.auction.repositories.BidRepository
-import madrileno.user.domain.UserId
+import madrileno.auction.services.HighestBidObligations.HighestBid
+import madrileno.user.domain.{AccountObligation, UserId}
 import madrileno.user.services.AccountObligations
 import madrileno.utils.db.transactor.DB
 
 class HighestBidObligations(bidRepository: BidRepository) extends AccountObligations {
-  override def hasOpen(userId: UserId): DB[Boolean] = bidRepository.hasHighestBidInOpenAuction(userId)
+  override def open(userId: UserId): DB[List[AccountObligation]] =
+    bidRepository.hasHighestBidInOpenAuction(userId).map(Option.when(_)(HighestBid).toList)
+}
+
+object HighestBidObligations {
+  private val HighestBid = AccountObligation("highest-bid-in-open-auction")
 }

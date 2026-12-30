@@ -1,10 +1,10 @@
 package madrileno.user.services
 
-import madrileno.user.domain.UserId
+import madrileno.user.domain.{AccountObligation, UserId}
 import madrileno.utils.db.transactor.DB
 
 trait AccountObligations {
-  def hasOpen(userId: UserId): DB[Boolean]
+  def open(userId: UserId): DB[List[AccountObligation]]
 }
 
 trait AccountObligationsProvider {
