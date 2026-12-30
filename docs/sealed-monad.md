@@ -6,8 +6,9 @@ It's a thin layer. There's no monad transformer to learn, no error channel to th
 
 ## The problem it solves
 
-Take `placeBid`. It can short-circuit five ways:
+Take `placeBid`. It can short-circuit for several reasons:
 
+- The bidder has deleted their account → `BidderNotFound`.
 - The auction doesn't exist → `AuctionNotFound`.
 - The bidder is the seller → `CannotBidOnOwnAuction`.
 - The auction isn't open / hasn't started / has ended → corresponding cases.
@@ -221,6 +222,7 @@ Sealed-monad is the *combinator* layer. The *type* it composes over is the resul
 ```scala
 enum PlaceBidResult {
   case BidPlaced(bid: Bid, auction: Auction)
+  case BidderNotFound
   case AuctionNotFound
   case AuctionNotOpen
   case AuctionNotStarted

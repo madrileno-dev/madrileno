@@ -14,6 +14,7 @@ Every write-side service method returns `IO[ResultADT]` where the ADT names ever
 ```scala
 enum PlaceBidResult {
   case BidPlaced(bid: Bid, auction: Auction)
+  case BidderNotFound
   case AuctionNotFound
   case AuctionNotOpen
   case AuctionNotStarted
@@ -29,6 +30,7 @@ The router pattern-matches and produces an HTTP response per case:
 ```scala
 auctionService.placeBid(command).map[ToResponseMarshallable] {
   case PlaceBidResult.BidPlaced(bid, _)         => Created -> BidDto(bid)
+  case PlaceBidResult.BidderNotFound            => error(Unauthorized, "account-deleted", "This account no longer exists")
   case PlaceBidResult.AuctionNotFound           => error(NotFound, "auction-not-found", "Auction not found")
   case PlaceBidResult.AuctionNotOpen            => error(Conflict, "auction-not-open", "Auction is not open")
   case PlaceBidResult.AuctionNotStarted         => error(Conflict, "auction-not-started", "Auction has not started yet")
