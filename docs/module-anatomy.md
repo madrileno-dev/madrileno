@@ -121,6 +121,14 @@ class SellerObligations(auctionRepository: AuctionRepository) extends AccountObl
 }
 ```
 
+`UserService` takes the port as a constructor parameter, like a repository, and calls it without knowing who answers:
+
+```scala
+// user/services/UserService.scala, in deleteAccount
+_ <- accountObligations.hasOpen(userId).seal.ensure(!_, DeleteAccountResult.HasOpenObligations)
+_ <- userRepository.anonymize(userId, now).seal.ensure(identity, DeleteAccountResult.AlreadyDeleted)
+```
+
 `UserModule` declares `lazy val accountObligations: AccountObligations`, `AuctionModule` provides `lazy val sellerObligations: SellerObligations = wire[SellerObligations]`, and `ApplicationLoader` joins them:
 
 ```scala
