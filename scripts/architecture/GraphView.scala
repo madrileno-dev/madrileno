@@ -18,7 +18,7 @@ final case class GEdge(
   label: String,
   status: Status,
   repositories: Boolean,
-  event: Boolean = false)
+  runtime: Boolean = false)
 
 enum Level {
   case Modules, Components, Everything
@@ -140,23 +140,37 @@ object GraphView {
 
   private val MaxNamedTypes = 3
 
-  private def mergedEdges(edges: List[EdgeDiff], references: List[NodeDiff[Reference]]): List[GEdge] =
-    edges
-      .groupBy(e => (e.edge.from, e.edge.to, e.status))
+  private val Runtime = Set(EdgeKind.Event, EdgeKind.Port)
+
+  private def mergedEdges(edges: List[EdgeDiff], references: List[NodeDiff[Reference]]): List[GEdge] = {
+    val merged = edges
+      .groupBy(e => (e.edge.from, e.edge.to, e.status, e.edge.kind == EdgeKind.Port))
       .toList
-      .sortBy { case ((from, to, status), _) => (from, to, status.ordinal) }
-      .map { case ((from, to, status), group) =>
+      .sortBy { case ((from, to, status, port), _) => (from, to, status.ordinal, port) }
+      .map { case ((from, to, status, _), group) =>
         val labels  = group.filter(_.edge.kind == EdgeKind.Reference).map(_.edge.label).toSet
         val between = referencesOf(references, from, to, status).filter(r => labels(ArchDiff.referenceLabel(r)))
-        GEdge(
+        val edge    = GEdge(
           from,
           to,
           labelOf(group, between),
           status,
           between.exists(r => ArchDiff.isUse(r) && r.layer == "repositories"),
-          group.forall(_.edge.kind == EdgeKind.Event)
+          group.forall(e => Runtime(e.edge.kind))
         )
+        edge -> (between.nonEmpty && group.forall(_.edge.kind == EdgeKind.Reference) && between.forall(answersPort))
       }
+    merged.collect {
+      case (edge, onlyAnswers) if !onlyAnswers || !merged.exists((other, _) => (other ne edge) && isCode(other) && sameEnds(other, edge)) => edge
+    }
+  }
+
+  private def isCode(edge: GEdge): Boolean = !edge.runtime && edge.status != Status.Removed
+
+  private def sameEnds(one: GEdge, other: GEdge): Boolean = one.from == other.from && one.to == other.to
+
+  private def answersPort(reference: Reference): Boolean =
+    Layers.Internal(reference.layer) && reference.explainedBy.exists(Set(Explanation.Port, Explanation.Signature))
 
   private def referencesOf(
     references: List[NodeDiff[Reference]],
@@ -175,8 +189,15 @@ object GraphView {
       .map(e => s"as ${e.edge.label}")
       .distinct
     val wired   = labels(EdgeKind.Wiring).nonEmpty
-    val imports = references
-      .filter(r => !ArchDiff.isUse(r) && (!Layers.Internal(r.layer) || r.explainedBy.contains(Explanation.Event) || !wired))
+    val spoken  = references.filterNot(answersPort)
+    val imports = (if (spoken.isEmpty && !wired) references else spoken)
+      .filter(r =>
+        r.explainedBy match {
+          case Some(Explanation.Wiring) => !Layers.Internal(r.layer) || !wired
+          case None                     => !Layers.Internal(r.layer)
+          case Some(_)                  => true
+        }
+      )
       .map(_.layer)
       .distinct
       .sorted
@@ -189,11 +210,13 @@ object GraphView {
       if (names.size > MaxNamedTypes) s"${names.take(MaxNamedTypes).mkString(", ")}, +${names.size - MaxNamedTypes} more"
       else names.mkString(", ")
     val events = labels(EdgeKind.Event).sorted
+    val ports  = labels(EdgeKind.Port).sorted
     List(
       Option.when(wired)(s"wires ${labels(EdgeKind.Wiring).mkString(", ")}"),
       Option.when(imports.nonEmpty)(s"imports ${imports.mkString(", ")}"),
       Option.when(uses.nonEmpty)(s"uses ${named(uses)}"),
-      Option.when(events.nonEmpty)(s"event ${named(events)}")
+      Option.when(events.nonEmpty)(s"event ${named(events)}"),
+      Option.when(ports.nonEmpty)(s"asks ${named(ports)}")
     ).flatten.++(consumers).mkString(" · ")
   }
 }

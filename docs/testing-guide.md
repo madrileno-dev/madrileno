@@ -254,7 +254,7 @@ Specs in `madrileno.sourcechecks` read the project's own Scala files instead of 
 | `MaskedColumnsSpec` | a secret or personal column without `.redacted` ([masking.md](masking.md)) |
 | `ProviderContributionsSpec` | a module's `route`, `recurringTasks`, `lifecycles` or other provider member that doesn't call the same member of `super`, which drops what the modules mixed in earlier contribute (see [module-anatomy.md](module-anatomy.md)) |
 | `QualifiedNamesSpec` | a name written out from its top-level package, like `java.time.Instant.now()`, in main or test sources |
-| `ModuleBoundariesSpec` | a module importing from `main`, `utils` importing from a module or from `main`, a layer importing from the package of its own module trait |
+| `ModuleBoundariesSpec` | a module importing from `main`, `utils` importing from a module or from `main`, a layer importing from its module trait's package, a module importing another's [DTOs or rejections](error-handling.md) |
 | `DomainPuritySpec` | a `domain` package importing effects (`cats.effect`, `fs2`), JSON codecs, HTTP or database types, another layer, or a `utils` type that works with any of these; values are fine wherever they come from |
 | `AgentInstructionsSpec` | a skill whose name isn't its folder or lacks the `backend-` prefix, a doc a skill names that doesn't exist, `AGENTS.md` and `.agents/skills/` listing different skills, a missing `.claude/skills` link (see [ai-assisted-dev.md](ai-assisted-dev.md#skills)) |
 | `TableColumnsSpec` | a `Table` object that differs from the migrated schema in a column, its type, its nullability or the values a `CHECK` lists |

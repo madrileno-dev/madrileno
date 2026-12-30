@@ -8,7 +8,8 @@ description: Add or change an HTTP endpoint in this backend, the route, its requ
 1. DTOs in `routers/dto/`: case classes over the domain's opaque types,
    `derives Decoder, Encoder.AsObject`, with `JsonProtocol.*` imported. Opaque
    types validate while decoding, so a bad value is a 400 before the handler
-   runs; don't re-validate in the router.
+   runs; don't re-validate in the router. Never import another module's DTO,
+   even one with the same fields: map the domain value to one of your own.
 2. Route in the module's router (`extends BaseRouter`): public routes in
    `routes`, authenticated ones in `authedRoutes(authContext)`. Keep it thin:
    call one service method and map every result case to a status in one
@@ -27,7 +28,9 @@ description: Add or change an HTTP endpoint in this backend, the route, its requ
    ```
 
    Not found 404, a state conflict 409, ownership 403. Error codes are
-   kebab-case and stable: clients switch on them.
+   kebab-case and stable: clients switch on them. Write the module's own
+   `error(...)` calls instead of importing another module's; a code that
+   another module also uses keeps its status and extension fields.
 3. Router spec in `src/test/scala/<pkg>/<module>/routers/`, one `onRequest`
    per status the route can answer, every error code included:
 

@@ -153,7 +153,7 @@ object Mermaid {
 
   private def edgeLine(edge: GEdge): String = {
     val arrow =
-      if (edge.status == Status.Removed || edge.event) "-.->"
+      if (edge.status == Status.Removed || edge.runtime) "-.->"
       else if (edge.repositories) "==>"
       else "-->"
     val label = if (edge.label.isEmpty) "" else s"""|"${escape(edge.label).replace("|", "#124;")}"|"""
@@ -314,7 +314,8 @@ object Mermaid {
               case "given" => "the givens of"
               case symbol  => s"`$symbol` from"
             }
-            s"$when ${if (ArchDiff.isUse(r)) "uses" else "imports"} $what ${r.to}${if (r.layer == "module") "" else s" ${r.layer}"}"
+            val verb = if (ArchDiff.isPort(r)) "answers" else if (ArchDiff.isUse(r)) "uses" else "imports"
+            s"$when $verb $what ${r.to}${if (r.layer == "module") "" else s" ${r.layer}"}"
           }
         }
       }

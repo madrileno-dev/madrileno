@@ -6,6 +6,8 @@ madrileno has two ways to react to "something happened", with different guarante
 - **Yes → the outbox** (`utils/events/outbox`): durable, at-least-once, exactly-once-effective for in-DB reactions.
 - **No, it's best-effort live information → the event bus** (`utils/events/bus`): transient fan-out, at-most-once, dropped if nobody is listening.
 
+An event tells other modules what happened. It can't ask them anything: see [when an event is not enough](#when-an-event-is-not-enough).
+
 The package tree is the map:
 
     utils/events/
@@ -61,3 +63,17 @@ live view.
 Scheduler task payloads (`TaskDescriptor`) are deliberately NOT events — they are private
 infrastructure plumbing and stay on raw circe. The rule: **domain event crossing a boundary →
 `derives EventCodec`; private plumbing → raw circe.**
+
+## When an event is not enough
+
+When something one module does involves another module, publish to the outbox and let the other module react. `UserAccountDeleted` works this way: a seller with open auctions can delete their account. It is gone at once, and `auction` cancels the auctions and mails the bidders a moment later, with retries if that fails. The publisher doesn't know who reacts, and a new reaction doesn't change it.
+
+A rule such as "refuse to delete the account while it still has auctions" is usually a question to ask back: what should happen to the auctions? If they can be put right afterwards, nothing has to be refused.
+
+Do something else only for one of these reasons:
+
+- **The caller needs an answer first.** It shows data that the other module keeps, or it has to refuse something that can't be put right afterwards, such as deleting an account that is under a legal hold. Then it calls: the other module's repository, or, when the other module already depends on this one, a [port](module-anatomy.md#ports-when-the-dependency-would-point-the-wrong-way).
+- **A delay would let someone see or do something wrong.** Then the other module acts in the same transaction, through a port that returns `DBInTransaction`. Removing a member who must lose access at that moment is such a case. The pull request says what goes wrong in the delay, because this has a price: the two modules fail together, and the caller holds its locks while the other one works.
+- **It takes several steps, or waits for something.** Closing an account that first has to be paid off is a process with a state of its own. Give it a module that depends on the others and runs it, instead of ports between them.
+
+A port that only tells another module to do something, and ignores what comes back, is usually an event.

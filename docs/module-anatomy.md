@@ -70,6 +70,38 @@ Acquisition starts a lifecycle; it does not wait for it to become *ready*. A `.b
 
 A module mixes in only what it contributes. The auction module mixes in six providers; `HealthCheckModule` mixes in only `RouteProvider` and `LifecycleProvider`, the latter for the readiness check's background loop.
 
+### Adding a provider
+
+It's three small pieces:
+
+1. **Define the trait.** A provider is a small `trait` declaring what a module contributes — usually one method. If it belongs to a category that has several shapes (routes, tasks), put it next to the others (`utils.http.ApplicationRouteProvider` for HTTP-shaped, `utils.task.ApplicationTaskProvider` for task-shaped, …) so the umbrella file has them together. A standalone provider (like `MailPreviewProvider` or `LifecycleProvider`) just lives on its own.
+
+   ```scala
+   trait FeatureFlagProvider {
+     def featureFlags: List[FeatureFlag]
+   }
+   ```
+
+2. **Give it a default so the `super.<thing>` chain terminates.** For a category with an umbrella, the umbrella trait extends every provider in the category and supplies the no-op default; `ApplicationLoader` extends the umbrella.
+
+   ```scala
+   trait ApplicationFeatureProvider extends FeatureFlagProvider {
+     override def featureFlags: List[FeatureFlag] = Nil
+   }
+   ```
+
+   A standalone provider has no umbrella — it inlines the default on the trait itself, and `ApplicationLoader` mixes the provider in directly.
+
+   ```scala
+   trait LifecycleProvider {
+     def lifecycles: List[Resource[IO, Unit]] = Nil
+   }
+   ```
+
+3. **Wire the contributions somewhere they get used.** A provider only matters if something downstream consumes it. For routes that's `routes(wsb)` in `ApplicationLoader`; for tasks it's `scheduler.run(...)` in `Main`; for lifecycles it's `application.lifecycles.sequence_` in `Main`; for mail previews it's the `MailPreviewRouter` constructor. Find or add the consumer that walks the list.
+
+That's the whole pattern. The reason there aren't more providers in the template is that the existing nine (four route, three task, one mail preview, one lifecycle) cover almost every cross-cutting concern a typical web backend has.
+
 ## Dependencies
 
 The convention is to declare module-level dependencies as `val` (or `lazy val`, when initialization order matters) and given-providing context as `given`:
@@ -105,32 +137,48 @@ A few things to keep in mind:
 - Match the type exactly. If the owner exposes `lazy val userRepository: UserRepository`, the consumer must declare the same type — not a supertype, not an alias.
 - Don't expose internal services (e.g. an `AuctionService` that another module calls into). That's a sign two modules want to be one. Repositories cross module boundaries because they're the data layer; services are the seam where features start to fuse.
 
-It's three small pieces:
+### Ports: when the dependency would point the wrong way
 
-1. **Define the trait.** A provider is a small `trait` declaring what a module contributes — usually one method. If it belongs to a category that has several shapes (routes, tasks), put it next to the others (`utils.http.ApplicationRouteProvider` for HTTP-shaped, `utils.task.ApplicationTaskProvider` for task-shaped, …) so the umbrella file has them together. A standalone provider (like `MailPreviewProvider` or `LifecycleProvider`) just lives on its own.
+Sometimes a module can't go on without an answer from a module that depends on it. That is rare: most of the time the other module can react afterwards, to an event. [When an event is not enough](events.md#when-an-event-is-not-enough) says how to tell.
 
-   ```scala
-   trait FeatureFlagProvider {
-     def featureFlags: List[FeatureFlag]
-   }
-   ```
+Suppose a `compliance` module puts accounts under a legal hold, and such an account must not be deleted. `compliance` depends on `user`, so if `user` used `LegalHoldRepository`, the two modules would depend on each other. Instead `user` says what it needs to know, as a trait in its own `services`. Such a trait is a port. Next to it goes a provider, through which other modules answer:
 
-2. **Give it a default so the `super.<thing>` chain terminates.** For a category with an umbrella, the umbrella trait extends every provider in the category and supplies the no-op default; `ApplicationLoader` extends the umbrella.
+```scala
+// user/services/AccountObligations.scala
+trait AccountObligations {
+  def hasOpen(userId: UserId): DB[Boolean]
+}
 
-   ```scala
-   trait ApplicationFeatureProvider extends FeatureFlagProvider {
-     override def featureFlags: List[FeatureFlag] = Nil
-   }
-   ```
+trait AccountObligationsProvider {
+  def accountObligations: List[AccountObligations] = Nil
+}
+```
 
-   A standalone provider has no umbrella — it inlines the default on the trait itself, and `ApplicationLoader` mixes the provider in directly.
+`compliance` implements the port, and contributes its answer the way it contributes routes and tasks:
 
-   ```scala
-   trait LifecycleProvider {
-     def lifecycles: List[Resource[IO, Unit]] = Nil
-   }
-   ```
+```scala
+// compliance/services/LegalHolds.scala
+class LegalHolds(legalHoldRepository: LegalHoldRepository) extends AccountObligations {
+  override def hasOpen(userId: UserId): DB[Boolean] = legalHoldRepository.listActive(userId).map(_.nonEmpty)
+}
 
-3. **Wire the contributions somewhere they get used.** A provider only matters if something downstream consumes it. For routes that's `routes(wsb)` in `ApplicationLoader`; for tasks it's `scheduler.run(...)` in `Main`; for lifecycles it's `application.lifecycles.sequence_` in `Main`; for mail previews it's the `MailPreviewRouter` constructor. Find or add the consumer that walks the list.
+// compliance/ComplianceModule.scala, which extends AccountObligationsProvider
+override def accountObligations: List[AccountObligations] = super.accountObligations :+ wire[LegalHolds]
+```
 
-That's the whole pattern. The reason there aren't more providers in the template is that the existing nine (four route, three task, one mail preview, one lifecycle) cover almost every cross-cutting concern a typical web backend has.
+`UserModule` extends `AccountObligationsProvider` too, so `wire[UserService]` passes the whole list to a constructor parameter `accountObligations: List[AccountObligations]`. `UserService` asks everyone, without knowing who they are:
+
+```scala
+// user/services/UserService.scala, in deleteAccount
+_ <- accountObligations.existsM(_.hasOpen(userId)).seal.ensure(!_, DeleteAccountResult.HasOpenObligations)
+_ <- userRepository.anonymize(userId, now).seal.ensure(identity, DeleteAccountResult.AlreadyDeleted)
+```
+
+`ApplicationLoader` only mixes the modules in. When another module gets a say, it contributes an answer of its own, and neither `user` nor `ApplicationLoader` changes.
+
+- **An answer nobody gave goes unnoticed.** Without contributions the list is empty, and the account is deleted. `ProviderContributionsSpec` finds a module that drops the others' answers, but not one that forgot its own, so test each refusal through the whole application.
+- **When exactly one module must answer, leave the provider out.** `UserModule` declares `lazy val accountObligations: AccountObligations`, and the answering module defines it under the same name, like a repository. The application doesn't compile without an answer, or with two.
+- **Ask for as little as the answer needs.** `DB` is enough to read, and inside `inTransaction` it reads in the caller's transaction. Use `DBInTransaction` for a port that writes or locks, and `IO` for one that doesn't use the database. A transaction alone doesn't stop another request from placing a hold between the check and the commit; where that matters, both sides lock the same row.
+- **The module that asks owns the port**, and names it after what it needs, not after who answers. Another module with the same question declares a port of its own.
+- **The types in its signatures are ids and values from `domain`**, since the implementing module imports them.
+- **A port asks a question.** To tell other modules that something happened, publish an event.

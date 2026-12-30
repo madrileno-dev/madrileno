@@ -36,6 +36,28 @@ object ReferenceExtractor {
       .sortBy(r => (r.from, r.to, r.layer, r.symbol))
   }
 
+  final case class Implementation(
+    from: String,
+    to: String,
+    symbol: String,
+    parent: String)
+
+  def implementations(
+    files: List[ParsedFile],
+    ownership: Ownership,
+    rootPackage: String
+  ): List[Implementation] = {
+    val parents = files.map(file => file.source.projectPath -> importedParents(file)).toMap
+    rawReferences(files, ownership, rootPackage).flatMap { ref =>
+      (ref.from, ownership.ownerOf(ref.targetPath)) match {
+        case (Owner.Module(from), Owner.Module(to)) if from != to =>
+          val (_, symbol) = locate(to, ref.targetPath, ref.symbol)
+          parents(ref.loc.path).collect { case (ref.symbol, parent) => Implementation(from, to, symbol, parent) }
+        case _ => Nil
+      }
+    }
+  }
+
   def outsideImports(
     files: List[ParsedFile],
     ownership: Ownership,
@@ -129,6 +151,20 @@ object ReferenceExtractor {
     case d: Defn.Enum   => Trees.parentNames(d.templ)
     case d: Defn.Given  => Trees.parentNames(d.templ)
     case _              => Nil
+  }
+
+  private def importedParents(file: ParsedFile): List[(String, String)] = {
+    val aliases = file.tree.collect { case Importee.Rename(name, alias) => alias.value -> name.value }.toMap
+    file.tree.collect { case template: Template => template.inits.map(init => typePath(init.tpe)) }.flatten.collect { case first :: nested =>
+      val imported = aliases.getOrElse(first, first)
+      (imported, nested.lastOption.getOrElse(imported))
+    }
+  }
+
+  private def typePath(tpe: Type): List[String] = tpe match {
+    case Type.Apply.After_4_6_0(base, _) => typePath(base)
+    case Type.Annotate(base, _)          => typePath(base)
+    case other                           => other.syntax.split('.').toList.dropWhile(isPackageName)
   }
 
   private def rawReferences(
