@@ -66,10 +66,14 @@ infrastructure plumbing and stay on raw circe. The rule: **domain event crossing
 
 ## When an event is not enough
 
-When something one module does involves another module, ask in this order:
+When something one module does involves another module, publish to the outbox and let the other module react. `UserAccountDeleted` works this way: a seller with open auctions can delete their account. It is gone at once, and `auction` cancels the auctions and mails the bidders a moment later, with retries if that fails. The publisher doesn't know who reacts, and a new reaction doesn't change it.
 
-1. **Does the caller need an answer to go on?** Then it has to call. It uses the other module's repository, or, when the other module already depends on this one, a [port](module-anatomy.md#ports-when-the-dependency-would-point-the-wrong-way). "May this account be deleted while the user still sells something?" is a question, and an event can't answer it.
-2. **Would a delay let someone see or do something wrong?** Then the other module has to act in the same transaction, through a port that returns `DBInTransaction`. Removing a member who must lose access at that moment is such a case. This is the exception, and the pull request says what goes wrong in the delay: the two modules now fail together, and the caller holds its locks while the other one works.
-3. **Otherwise, publish to the outbox.** `UserAccountDeleted` works this way: the account is gone at once, and `auction` cancels the seller's auctions a moment later, with retries if that fails. The publisher doesn't know who reacts, and a new reaction doesn't change it.
+A rule such as "refuse to delete the account while it still has auctions" is usually a question to ask back: what should happen to the auctions? If they can be put right afterwards, nothing has to be refused.
+
+Do something else only for one of these reasons:
+
+- **The caller needs an answer first.** It shows data that the other module keeps, or it has to refuse something that can't be put right afterwards, such as deleting an account that is under a legal hold. Then it calls: the other module's repository, or, when the other module already depends on this one, a [port](module-anatomy.md#ports-when-the-dependency-would-point-the-wrong-way).
+- **A delay would let someone see or do something wrong.** Then the other module acts in the same transaction, through a port that returns `DBInTransaction`. Removing a member who must lose access at that moment is such a case. The pull request says what goes wrong in the delay, because this has a price: the two modules fail together, and the caller holds its locks while the other one works.
+- **It takes several steps, or waits for something.** Closing an account that first has to be paid off is a process with a state of its own. Give it a module that depends on the others and runs it, instead of ports between them.
 
 A port that only tells another module to do something, and ignores what comes back, is usually an event.

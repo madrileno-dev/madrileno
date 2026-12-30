@@ -107,7 +107,9 @@ A few things to keep in mind:
 
 ### Ports: when the dependency would point the wrong way
 
-`auction` depends on `user`. Suppose `user` had to refuse to delete an account while its owner still has open auctions. If it used `AuctionRepository`, the two modules would depend on each other. Instead `user` says what it needs to know, as a trait in its own `services`, and `auction` implements it. Such a trait is a port:
+Sometimes a module can't go on without an answer from a module that depends on it. That is rare: most of the time the other module can react afterwards, to an event. [When an event is not enough](events.md#when-an-event-is-not-enough) says how to tell.
+
+Suppose a `compliance` module puts accounts under a legal hold, and such an account must not be deleted. `compliance` depends on `user`, so if `user` used `LegalHoldRepository`, the two modules would depend on each other. Instead `user` says what it needs to know, as a trait in its own `services`. Such a trait is a port. Next to it goes a provider, through which other modules answer:
 
 ```scala
 // user/services/AccountObligations.scala
@@ -115,32 +117,39 @@ trait AccountObligations {
   def hasOpen(userId: UserId): DB[Boolean]
 }
 
-// auction/services/SellerObligations.scala
-class SellerObligations(auctionRepository: AuctionRepository) extends AccountObligations {
-  override def hasOpen(userId: UserId): DB[Boolean] = auctionRepository.listOpenBySeller(userId).map(_.nonEmpty)
+trait AccountObligationsProvider {
+  def accountObligations: List[AccountObligations] = Nil
 }
 ```
 
-`UserService` takes the port as a constructor parameter, like a repository, and calls it without knowing who answers:
+`compliance` implements the port, and contributes its answer the way it contributes routes and tasks:
+
+```scala
+// compliance/services/LegalHolds.scala
+class LegalHolds(legalHoldRepository: LegalHoldRepository) extends AccountObligations {
+  override def hasOpen(userId: UserId): DB[Boolean] = legalHoldRepository.listActive(userId).map(_.nonEmpty)
+}
+
+// compliance/ComplianceModule.scala, which extends AccountObligationsProvider
+override def accountObligations: List[AccountObligations] = super.accountObligations :+ wire[LegalHolds]
+```
+
+`UserModule` extends `AccountObligationsProvider` too, so `wire[UserService]` passes the whole list to a constructor parameter `accountObligations: List[AccountObligations]`. `UserService` asks everyone, without knowing who they are:
 
 ```scala
 // user/services/UserService.scala, in deleteAccount
-_ <- accountObligations.hasOpen(userId).seal.ensure(!_, DeleteAccountResult.HasOpenObligations)
+_ <- accountObligations.existsM(_.hasOpen(userId)).seal.ensure(!_, DeleteAccountResult.HasOpenObligations)
 _ <- userRepository.anonymize(userId, now).seal.ensure(identity, DeleteAccountResult.AlreadyDeleted)
 ```
 
-`UserModule` declares `lazy val accountObligations: AccountObligations`, `AuctionModule` provides `lazy val sellerObligations: SellerObligations = wire[SellerObligations]`, and `ApplicationLoader` joins them:
+`ApplicationLoader` only mixes the modules in. When another module gets a say, it contributes an answer of its own, and neither `user` nor `ApplicationLoader` changes.
 
-```scala
-lazy val accountObligations: AccountObligations = sellerObligations
-```
-
-- **Join them in `ApplicationLoader`.** If `AuctionModule` provided `accountObligations` itself, `UserModule` would be wired to `AuctionModule`, and the architecture map would report a cycle. A second module that answers couldn't provide it too: the two definitions conflict.
-- **Several modules can answer.** Give the port a companion that combines its parts, such as `def all(parts: AccountObligations*): AccountObligations`, whose `hasOpen` is `parts.toList.existsM(_.hasOpen(userId))`. `ApplicationLoader` lists them, `AccountObligations.all(sellerObligations, legalHolds)`, and `UserService` doesn't change.
-- **Ask for as little as the answer needs.** `DB` is enough to read, and inside `inTransaction` it reads in the caller's transaction. Use `DBInTransaction` for a port that writes or locks, and `IO` for one that doesn't use the database. A transaction alone doesn't stop another request from opening an auction between the check and the commit; where that matters, both sides lock the same row.
+- **An answer nobody gave goes unnoticed.** Without contributions the list is empty, and the account is deleted. `ProviderContributionsSpec` finds a module that drops the others' answers, but not one that forgot its own, so test each refusal through the whole application.
+- **When exactly one module must answer, leave the provider out.** `UserModule` declares `lazy val accountObligations: AccountObligations`, and the answering module defines it under the same name, like a repository. The application doesn't compile without an answer, or with two.
+- **Ask for as little as the answer needs.** `DB` is enough to read, and inside `inTransaction` it reads in the caller's transaction. Use `DBInTransaction` for a port that writes or locks, and `IO` for one that doesn't use the database. A transaction alone doesn't stop another request from placing a hold between the check and the commit; where that matters, both sides lock the same row.
 - **The module that asks owns the port**, and names it after what it needs, not after who answers. Another module with the same question declares a port of its own.
 - **The types in its signatures are ids and values from `domain`**, since the implementing module imports them.
-- **A port asks a question.** To tell other modules that something happened, publish an event. [When an event is not enough](events.md#when-an-event-is-not-enough) says how to choose.
+- **A port asks a question.** To tell other modules that something happened, publish an event.
 
 ### Adding a provider
 
