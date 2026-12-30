@@ -48,6 +48,18 @@ Three rules drop out:
 
 See [domain-modeling.md](domain-modeling.md) for the ADT side and [sealed-monad.md](sealed-monad.md) for the for-comprehension that produces them.
 
+## Each module writes its own rejections and DTOs
+
+A rejection is part of the answer of the endpoint that gives it, so the module with the endpoint defines all of it: a case in its own service's result, and the status, code and title in its own router. If `auction` had to answer that a user doesn't exist, it would have its own result case and its own `error(NotFound, "user-not-found", …)`, and take neither from `user`. The repeated line is cheap. A shared one means that `user` can't reword or split its rejection without changing the answers of `auction`.
+
+- **The same code means the same thing.** Clients dispatch on `type` alone, so where two modules repeat a code, repeat its status and its extension fields too. When the meaning differs, use another code.
+- **Share a rejection only when one client handler treats it the same on every endpoint.** An example is a form component that shows `field-rules-violated` beside the fields, whichever endpoint answered. The module that owns such a rejection publishes it: `published` in `ModuleBoundariesSpec` lists it with the handler that relies on it.
+- **Rejections that belong to no module live in `utils`**, like the framework rejections below. A rejection that names a module's concept isn't one of them.
+
+DTOs are never shared, even when two have the same fields. A DTO is the shape of one module's endpoints, and sharing it lets a change for one endpoint alter another. Modules share the domain value, and each maps it to a DTO of its own.
+
+`ModuleBoundariesSpec` fails when a module imports from another module's `routers`, or from any other package of it but `domain`, `services`, `repositories` and `gateways`, so moving a DTO or a rejection to a package of another name doesn't share it either. A module is a package with a `*Module` trait, and types beside that trait may be imported. The spec also fails when `published` lists something no other module imports. It can't see a code whose status differs between two modules, or a rejection moved to `utils` or `services`: those are for review.
+
 ## The RFC 9457 envelope
 
 All error responses (rejections, validation failures, internal errors) use the same `Error[T]` envelope, modeled on [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html) (the current problem-details standard, obsoleting RFC 7807):
