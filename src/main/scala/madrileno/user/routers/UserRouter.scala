@@ -2,7 +2,7 @@ package madrileno.user.routers
 
 import madrileno.user.domain.AuthContext
 import madrileno.user.routers.dto.UserDto
-import madrileno.user.services.UserService
+import madrileno.user.services.{DeleteAccountResult, UserService}
 import madrileno.utils.http.BaseRouter
 import madrileno.utils.observability.TelemetryContext
 import pl.iterators.stir.marshalling.ToResponseMarshallable
@@ -19,7 +19,11 @@ class UserRouter(userService: UserService)(using TelemetryContext) extends BaseR
       }
     } ~ (delete & path("users" / "me") & pathEndOrSingleSlash) {
       complete {
-        userService.deleteAccount(authContext.userId).map[ToResponseMarshallable](_ => NoContent)
+        userService.deleteAccount(authContext.userId).map[ToResponseMarshallable] {
+          case DeleteAccountResult.Deleted | DeleteAccountResult.AlreadyDeleted => NoContent
+          case DeleteAccountResult.HasOpenObligations                           =>
+            error(Conflict, "account-has-open-obligations", "This account still has open obligations")
+        }
       }
     }
   }

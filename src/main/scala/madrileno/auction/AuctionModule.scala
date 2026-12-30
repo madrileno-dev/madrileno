@@ -8,9 +8,10 @@ import madrileno.auction.emails.{AuctionCancelledEmailTemplate, AuctionClosedEma
 import madrileno.auction.gateways.{VivinoGateway, VivinoGatewayLive}
 import madrileno.auction.repositories.{AuctionImageRepository, AuctionRepository, BidRepository}
 import madrileno.auction.routers.{AuctionImageRouter, AuctionRouter}
-import madrileno.auction.services.{AuctionAccountCleanupService, AuctionImageService, AuctionService}
+import madrileno.auction.services.{AuctionAccountCleanupService, AuctionImageService, AuctionService, HighestBidObligations}
 import madrileno.user.domain.{AuthContext, UserAccountDeleted}
 import madrileno.user.repositories.UserRepository
+import madrileno.user.services.{AccountObligations, AccountObligationsProvider}
 import madrileno.utils.cache.CacheRuntime
 import madrileno.utils.config.AppConfig
 import madrileno.utils.db.transactor.Transactor
@@ -37,7 +38,8 @@ trait AuctionModule
     with RecurringTaskProvider
     with OneTimeTaskProvider
     with MailPreviewProvider
-    with OutboxSubscriptionProvider {
+    with OutboxSubscriptionProvider
+    with AccountObligationsProvider {
   given telemetryContext: TelemetryContext
   val transactor: Transactor
   val cacheRuntime: CacheRuntime
@@ -90,6 +92,10 @@ trait AuctionModule
 
   override abstract def outboxSubscriptions: List[OutboxSubscription] = {
     super.outboxSubscriptions :+ OutboxSubscription[UserAccountDeleted]("auction")(auctionAccountCleanupService.onAccountDeleted)
+  }
+
+  override def accountObligations: List[AccountObligations] = {
+    super.accountObligations :+ wire[HighestBidObligations]
   }
 
   override abstract def mailPreviews: List[MailPreview] = {

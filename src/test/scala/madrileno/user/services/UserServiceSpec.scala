@@ -4,7 +4,7 @@ import cats.effect.std.UUIDGen
 import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.{Clock, IO}
 import io.opentelemetry.api.OpenTelemetry
-import madrileno.support.{TestData, TestGivens, TestTransactor}
+import madrileno.support.{StubAccountObligations, TestData, TestGivens, TestTransactor}
 import madrileno.user.repositories.UserRepository
 import madrileno.utils.events.outbox.*
 import madrileno.utils.observability.TelemetryContext
@@ -30,7 +30,10 @@ class UserServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with 
   private lazy val schedulerClient    = Scheduler(transactor, SchedulerConfig()).client
   private lazy val dispatcher         = new OutboxDispatcher(Nil, outboxRepository, deliveryRepository, transactor, OutboxConfig())
   private lazy val outbox             = new Outbox(outboxRepository, deliveryRepository, schedulerClient, dispatcher)
-  private lazy val service            = new UserService(userRepository, outbox, transactor)
+  private lazy val service            = serviceAsking()
+
+  private def serviceAsking(accountObligations: AccountObligations*): UserService =
+    new UserService(userRepository, accountObligations.toList, outbox, transactor)
 
   "UserService" should {
     "getCurrentUser returns the user for an existing id and None for a missing one" in {
@@ -63,6 +66,37 @@ class UserServiceSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with 
         events.head.eventType shouldBe "user-account-deleted.v1"
         found shouldBe None
       }
+    }
+
+    "deleteAccount keeps the account and publishes nothing when any module reports an open obligation" in {
+      val user = TestData.user()
+      for {
+        _      <- transactor.inSession(userRepository.create(user, now))
+        result <- serviceAsking(new StubAccountObligations(), new StubAccountObligations(user.id)).deleteAccount(user.id)
+        events <- transactor.inSession(outboxRepository.findByAggregate("user", user.id.unwrap))
+        found  <- transactor.inSession(userRepository.find(user.id))
+      } yield {
+        result shouldBe DeleteAccountResult.HasOpenObligations
+        events shouldBe empty
+        found.map(_.emailAddress) shouldBe Some(user.emailAddress)
+      }
+    }
+
+    "deleteAccount deletes when no module reports an open obligation" in {
+      val user = TestData.user()
+      for {
+        _      <- transactor.inSession(userRepository.create(user, now))
+        result <- serviceAsking(new StubAccountObligations(), new StubAccountObligations(TestData.randomUserId())).deleteAccount(user.id)
+      } yield result shouldBe DeleteAccountResult.Deleted
+    }
+
+    "deleteAccount stays idempotent for a deleted account that still has an open obligation" in {
+      val user = TestData.user()
+      for {
+        _      <- transactor.inSession(userRepository.create(user, now))
+        _      <- service.deleteAccount(user.id)
+        second <- serviceAsking(new StubAccountObligations(user.id)).deleteAccount(user.id)
+      } yield second shouldBe DeleteAccountResult.AlreadyDeleted
     }
   }
 }

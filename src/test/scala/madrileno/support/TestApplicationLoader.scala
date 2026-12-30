@@ -12,6 +12,7 @@ import madrileno.auth.services.{AuthVerifiers, DevAuthVerifier, JwtService}
 import madrileno.healthcheck.services.ReadinessConfig
 import madrileno.main.ApplicationLoader
 import madrileno.user.domain.AuthContext
+import madrileno.user.services.AccountObligations
 import madrileno.utils.db.transactor.{PgConfig, PgTransactor}
 import madrileno.utils.events.bus.EventBusRuntime
 import madrileno.utils.events.outbox.OutboxConfig
@@ -54,6 +55,8 @@ trait TestApplicationLoader extends TestDatabase with BeforeAndAfterAll { self: 
 
   protected def testReadinessConfig: ReadinessConfig = ReadinessConfig()
 
+  protected def testAccountObligations: List[AccountObligations] = Nil
+
   protected def testAuthVerifiers: AuthVerifiers =
     AuthVerifiers(
       Map(Provider.Firebase -> FakeAuthVerifier(firebaseToken), Provider("test-oidc") -> FakeAuthVerifier(oidcToken), Provider.Dev -> DevAuthVerifier)
@@ -89,6 +92,7 @@ trait TestApplicationLoader extends TestDatabase with BeforeAndAfterAll { self: 
     ) {
       override lazy val outboxConfig: OutboxConfig                     = OutboxConfig()
       override lazy val readinessConfig: ReadinessConfig               = testReadinessConfig
+      override def accountObligations: List[AccountObligations]        = super.accountObligations ++ testAccountObligations
       override protected lazy val externalAuthVerifiers: AuthVerifiers = testAuthVerifiers
       // scripts:auction-block-start
       override protected lazy val vivinoGateway: VivinoGateway = (_, _) => IO.pure(None)

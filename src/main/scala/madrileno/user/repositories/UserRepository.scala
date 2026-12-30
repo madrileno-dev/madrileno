@@ -77,6 +77,12 @@ class UserRepository {
   def find(id: UserId): DB[Option[User]] =
     repository.findById(id).map(_.map(_.toUser))
 
+  def findForUpdate(id: UserId): DBInTransaction[Option[User]] =
+    repository.findById(id, Lock.ForUpdate).map(_.map(_.toUser))
+
+  def findForKeyShare(id: UserId): DBInTransaction[Option[User]] =
+    repository.findById(id, Lock.ForKeyShare).map(_.map(_.toUser))
+
   def get(id: UserId): DB[User] =
     repository.getById(id).map(_.toUser)
 

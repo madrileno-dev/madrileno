@@ -1,8 +1,9 @@
 package madrileno.user.routers
 
-import madrileno.support.{BaseRouteSpec, TestApplicationLoader, TestData}
+import madrileno.support.{BaseRouteSpec, StubAccountObligations, TestApplicationLoader, TestData}
 import madrileno.user.domain.{AuthContext, User}
 import madrileno.user.routers.dto.UserDto
+import madrileno.user.services.AccountObligations
 import madrileno.utils.http.Error
 import madrileno.utils.json.JsonProtocol.*
 import org.http4s.Method.*
@@ -14,11 +15,14 @@ import java.time.Instant
 
 class UserRouterSpec extends BaseRouteSpec with TestApplicationLoader {
 
+  private val userWithObligations = TestData.user()
+
+  override protected def testAccountObligations: List[AccountObligations] = List(new StubAccountObligations(userWithObligations.id))
+
   override def route: Route = application.routes(wsb)
 
-  private def seedUser(): User = {
-    val user = TestData.user()
-    val _    = application.transactor
+  private def seedUser(user: User = TestData.user()): User = {
+    val _ = application.transactor
       .inTransaction(application.userRepository.create(user, Instant.now()))
       .unsafeRunSync()
     user
@@ -56,7 +60,7 @@ class UserRouterSpec extends BaseRouteSpec with TestApplicationLoader {
     supports(
       DELETE,
       description =
-        "Delete the authenticated user's account: anonymizes the profile, then asynchronously revokes all refresh tokens (already-issued access tokens stay valid until they expire) and cleans up the user's auctions",
+        "Delete the authenticated user's account: anonymizes the profile, then asynchronously revokes all refresh tokens (already-issued access tokens stay valid until they expire) and cleans up the user's auctions. Refused while the account still has open obligations in another module",
       summary = "Delete own account (idempotent)",
       securitySchemes = Seq(bearerScheme),
       tags = Seq("Users")
@@ -70,6 +74,14 @@ class UserRouterSpec extends BaseRouteSpec with TestApplicationLoader {
         .assert { case (ctx, user) =>
           val _ = ctx.performRequest(allRoutes)
           application.transactor.inSession(application.userRepository.find(user.id)).unsafeRunSync() shouldBe None
+        },
+      withSetup(seedUser(userWithObligations))
+        .request(user => onRequest(security = bearer.apply(validJwt(AuthContext(user)))))
+        .respondsWith[Error[Unit]](Conflict, description = "The account still has open obligations")
+        .assert { case (ctx, user) =>
+          val response = ctx.performRequest(allRoutes)
+          response.body.title shouldBe Some("This account still has open obligations")
+          application.transactor.inSession(application.userRepository.find(user.id)).unsafeRunSync().map(_.id) shouldBe Some(user.id)
         }
     )
   )

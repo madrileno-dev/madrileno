@@ -145,6 +145,7 @@ class AuctionService(
             .flatMap { minIncrementPct =>
               transactor.inTransaction {
                 (for {
+                  _      <- userRepository.findForKeyShare(command.bidderId).valueOr[PlaceBidResult](PlaceBidResult.BidderNotFound)
                   locked <- auctionRepository
                               .findForUpdate(command.auctionId)
                               .valueOr[PlaceBidResult](PlaceBidResult.AuctionNotFound)
@@ -319,6 +320,7 @@ final case class CancelAuctionCommand(auctionId: AuctionId, sellerId: UserId)
 
 enum PlaceBidResult {
   case BidPlaced(bid: Bid, auction: Auction)
+  case BidderNotFound
   case AuctionNotFound
   case AuctionNotOpen
   case AuctionNotStarted
