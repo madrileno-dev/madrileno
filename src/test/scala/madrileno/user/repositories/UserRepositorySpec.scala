@@ -1,13 +1,20 @@
 package madrileno.user.repositories
 
+import cats.effect.IO
+import cats.effect.std.CyclicBarrier
 import cats.effect.testing.scalatest.AsyncIOSpec
-import madrileno.support.{TestData, TestTransactor}
+import cats.syntax.all.*
+import madrileno.support.{OpenTransaction, TestData, TestTransactor}
 import madrileno.user.domain.*
+import madrileno.utils.db.transactor.DBInTransaction
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
+import skunk.Session
+import skunk.implicits.*
 
 import java.net.URI
 import java.time.Instant
+import scala.concurrent.duration.*
 
 class UserRepositorySpec extends AsyncWordSpec with AsyncIOSpec with Matchers with TestTransactor {
 
@@ -52,23 +59,38 @@ class UserRepositorySpec extends AsyncWordSpec with AsyncIOSpec with Matchers wi
       }
     }
 
-    "soft-deleted user is not visible via get" in withRollback {
+    "update on a deleted user is a no-op" in withRollback {
       val user = TestData.user()
       for {
         created <- repo.create(user, now)
-        _       <- repo.softDelete(created.id, now)
-        result  <- repo.find(created.id)
-      } yield result shouldBe None
-    }
-
-    "update on soft-deleted user is a no-op" in withRollback {
-      val user = TestData.user(fullName = Some(FullName("Original")))
-      for {
-        created <- repo.create(user, now)
-        _       <- repo.softDelete(created.id, now)
+        _       <- repo.anonymize(created.id, now)
         _       <- repo.update(created.id, _.copy(fullName = Some(FullName("Should Not Change"))), now.plusSeconds(1))
         result  <- repo.findIncludingDeleted(created.id)
-      } yield result.flatMap(_.fullName) shouldBe Some(FullName("Original"))
+      } yield result.map(_.fullName) shouldBe Some(None)
+    }
+
+    "findForShare waits for any write to the user, also one that locked nothing first" in {
+      val user                               = TestData.user()
+      def markDeleted: DBInTransaction[Unit] =
+        summon[Session[IO]]
+          .execute(sql"UPDATE ${UserRowTable.n} SET ${UserRowTable.deletedAt.n} = now() WHERE ${UserRowTable.id.n} = ${UserRowTable.id.c}".command)(
+            user.id
+          )
+          .void
+      for {
+        _     <- transactor.inSession(repo.create(user, now))
+        found <- OpenTransaction.blocks(transactor)(markDeleted)(transactor.inTransaction(repo.findForShare(user.id)))
+      } yield found shouldBe None
+    }
+
+    "findForShare lets others share the user at the same time" in {
+      val user = TestData.user()
+      for {
+        _      <- transactor.inSession(repo.create(user, now))
+        bothIn <- CyclicBarrier[IO](2)
+        holding = transactor.inTransaction(repo.findForShare(user.id) <* bothIn.await)
+        found <- (holding, holding).parTupled.timeout(10.seconds)
+      } yield (found._1.map(_.id), found._2.map(_.id)) shouldBe (Some(user.id), Some(user.id))
     }
 
     "anonymize strips PII, reports the transition once, and hides the user from find" in withRollback {

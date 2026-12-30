@@ -145,7 +145,7 @@ class AuctionService(
             .flatMap { minIncrementPct =>
               transactor.inTransaction {
                 (for {
-                  _      <- userRepository.findForKeyShare(command.bidderId).valueOr[PlaceBidResult](PlaceBidResult.BidderNotFound)
+                  _      <- userRepository.findForShare(command.bidderId).valueOr[PlaceBidResult](PlaceBidResult.BidderNotFound)
                   locked <- auctionRepository
                               .findForUpdate(command.auctionId)
                               .valueOr[PlaceBidResult](PlaceBidResult.AuctionNotFound)

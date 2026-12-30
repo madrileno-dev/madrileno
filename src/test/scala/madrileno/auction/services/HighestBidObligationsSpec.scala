@@ -1,11 +1,11 @@
 package madrileno.auction.services
 
 import cats.effect.testing.scalatest.AsyncIOSpec
-import cats.effect.{Deferred, IO}
+import cats.effect.IO
 import io.circe.Json
 import madrileno.auction.domain.*
 import madrileno.auction.repositories.{AuctionRepository, BidRepository}
-import madrileno.support.{TestApplicationLoader, TestData}
+import madrileno.support.{OpenTransaction, TestApplicationLoader, TestData}
 import madrileno.user.domain.{AuthContext, User}
 import org.http4s.circe.*
 import org.http4s.headers.Authorization
@@ -14,12 +14,8 @@ import org.http4s.{AuthScheme, Credentials, Method, Request, Response, Status, U
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
 import pl.iterators.stir.server.ToHttpRoutes
-import skunk.Session
-import skunk.codec.all.int4
-import skunk.implicits.*
 
 import java.time.Instant
-import scala.concurrent.duration.*
 
 class HighestBidObligationsSpec extends AsyncWordSpec with AsyncIOSpec with Matchers with TestApplicationLoader {
 
@@ -68,20 +64,6 @@ class HighestBidObligationsSpec extends AsyncWordSpec with AsyncIOSpec with Matc
   private def exists(user: User): IO[Boolean] =
     application.transactor.inSession(application.userRepository.find(user.id)).map(_.isDefined)
 
-  private def lockWaiters: IO[Int] =
-    application.transactor.inSession {
-      summon[Session[IO]].unique(
-        sql"SELECT count(*)::int4 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()".query(int4)
-      )
-    }
-
-  private def awaitLockWaiter(attemptsLeft: Int = 250): IO[Unit] =
-    lockWaiters.flatMap {
-      case n if n > 0            => IO.unit
-      case _ if attemptsLeft > 0 => IO.sleep(20.millis) *> awaitLockWaiter(attemptsLeft - 1)
-      case _                     => IO.raiseError(new AssertionError("nothing ever waited for the lock on the bidder"))
-    }
-
   "Deleting an account" should {
     "be refused while its bid leads an open auction, and work once somebody bids more" in {
       for {
@@ -118,39 +100,21 @@ class HighestBidObligationsSpec extends AsyncWordSpec with AsyncIOSpec with Matc
 
     "wait for a bid that is being placed, and see it" in {
       for {
-        bidder    <- seedUser
-        auction   <- seedAuction()
-        bidPlaced <- Deferred[IO, Unit]
-        commit    <- Deferred[IO, Unit]
-        bidding   <- application.transactor
-                     .inTransaction(bidRepository.save(bidOf(bidder, auction, 150)) *> bidPlaced.complete(()) *> commit.get)
-                     .start
-        _        <- bidPlaced.get
-        deletion <- deleteAccount(bidder).start
-        _        <- awaitLockWaiter()
-        _        <- commit.complete(())
-        _        <- bidding.joinWithNever
-        status   <- deletion.joinWithNever
-        kept     <- exists(bidder)
+        bidder  <- seedUser
+        auction <- seedAuction()
+        status  <- OpenTransaction.blocks(application.transactor)(bidRepository.save(bidOf(bidder, auction, 150)).void)(deleteAccount(bidder))
+        kept    <- exists(bidder)
       } yield (status, kept) shouldBe (Status.Conflict, true)
     }
 
     "keep out a bid that arrives while the account is being deleted" in {
       for {
-        bidder   <- seedUser
-        auction  <- seedAuction()
-        deleted  <- Deferred[IO, Unit]
-        commit   <- Deferred[IO, Unit]
-        deletion <- application.transactor
-                      .inTransaction(application.userRepository.anonymize(bidder.id, Instant.now()) *> deleted.complete(()) *> commit.get)
-                      .start
-        _       <- deleted.get
-        bidding <- placeBid(bidder, auction, 150).start
-        _       <- awaitLockWaiter()
-        _       <- commit.complete(())
-        _       <- deletion.joinWithNever
-        status  <- bidding.joinWithNever
-        bids    <- application.transactor.inSession(bidRepository.countByAuction(auction.id))
+        bidder  <- seedUser
+        auction <- seedAuction()
+        status  <- OpenTransaction.blocks(application.transactor)(application.userRepository.anonymize(bidder.id, Instant.now()).void)(
+                    placeBid(bidder, auction, 150)
+                  )
+        bids <- application.transactor.inSession(bidRepository.countByAuction(auction.id))
       } yield (status, bids) shouldBe (Status.Unauthorized, 0L)
     }
   }
