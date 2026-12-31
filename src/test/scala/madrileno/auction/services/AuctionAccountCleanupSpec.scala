@@ -112,7 +112,7 @@ class AuctionAccountCleanupSpec extends AsyncWordSpec with AsyncIOSpec with Matc
       val dispatcher = new OutboxDispatcher(List(auctionSub), outboxRepo, deliveryRepo, transactor, OutboxConfig())
       val outbox     = new Outbox(outboxRepo, deliveryRepo, scheduler.client, dispatcher)
 
-      val userService = new UserService(userRepo, outbox, transactor)
+      val userService = new UserService(userRepo, Nil, outbox, transactor)
 
       def runDelivery(
         d: OutboxDispatcher,

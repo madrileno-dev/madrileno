@@ -5,14 +5,14 @@ import com.softwaremill.macwire.*
 import madrileno.user.domain.AuthContext
 import madrileno.user.repositories.UserRepository
 import madrileno.user.routers.UserRouter
-import madrileno.user.services.UserService
+import madrileno.user.services.{AccountObligationsProvider, UserService}
 import madrileno.utils.db.transactor.Transactor
 import madrileno.utils.events.outbox.Outbox
 import madrileno.utils.http.AuthRouteProvider
 import madrileno.utils.observability.TelemetryContext
 import pl.iterators.stir.server.Route
 
-trait UserModule extends AuthRouteProvider {
+trait UserModule extends AuthRouteProvider with AccountObligationsProvider {
   given telemetryContext: TelemetryContext
   val clock: Clock[IO]
   val transactor: Transactor

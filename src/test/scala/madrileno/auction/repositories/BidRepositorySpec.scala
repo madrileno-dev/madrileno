@@ -1,6 +1,7 @@
 package madrileno.auction.repositories
 
 import cats.effect.testing.scalatest.AsyncIOSpec
+import cats.syntax.all.*
 import madrileno.auction.domain.*
 import madrileno.support.{TestData, TestTransactor}
 import madrileno.user.repositories.UserRepository
@@ -83,6 +84,53 @@ class BidRepositorySpec extends AsyncWordSpec with AsyncIOSpec with Matchers wit
         _      <- auctionRepo.save(auction)
         result <- bidRepo.highestBid(auction.id)
       } yield result shouldBe None
+    }
+
+    "hasHighestBidInOpenAuction is true only for the bidder who leads" in withRollback {
+      val (seller, outbid, auction) = createAuctionWithUsers()
+      val leader                    = TestData.user()
+      for {
+        _         <- userRepo.create(seller, Instant.now())
+        _         <- userRepo.create(outbid, Instant.now())
+        _         <- userRepo.create(leader, Instant.now())
+        _         <- auctionRepo.save(auction)
+        _         <- bidRepo.save(TestData.bid(auctionId = auction.id, bidderId = leader.id, amount = Price(BigDecimal(100))))
+        _         <- bidRepo.save(TestData.bid(auctionId = auction.id, bidderId = outbid.id, amount = Price(BigDecimal(200))))
+        _         <- bidRepo.save(TestData.bid(auctionId = auction.id, bidderId = leader.id, amount = Price(BigDecimal(300))))
+        forLeader <- bidRepo.hasHighestBidInOpenAuction(leader.id)
+        forOutbid <- bidRepo.hasHighestBidInOpenAuction(outbid.id)
+        forSeller <- bidRepo.hasHighestBidInOpenAuction(seller.id)
+      } yield (forLeader, forOutbid, forSeller) shouldBe (true, false, false)
+    }
+
+    "hasHighestBidInOpenAuction looks at each auction on its own" in withRollback {
+      val (seller, bidder, small) = createAuctionWithUsers()
+      val other                   = TestData.user()
+      val large                   = TestData.auction(sellerId = seller.id)
+      for {
+        _     <- userRepo.create(seller, Instant.now())
+        _     <- userRepo.create(bidder, Instant.now())
+        _     <- userRepo.create(other, Instant.now())
+        _     <- auctionRepo.save(small)
+        _     <- auctionRepo.save(large)
+        _     <- bidRepo.save(TestData.bid(auctionId = small.id, bidderId = bidder.id, amount = Price(BigDecimal(100))))
+        _     <- bidRepo.save(TestData.bid(auctionId = large.id, bidderId = other.id, amount = Price(BigDecimal(900))))
+        leads <- bidRepo.hasHighestBidInOpenAuction(bidder.id)
+      } yield leads shouldBe true
+    }
+
+    "hasHighestBidInOpenAuction ignores auctions that are closed, cancelled or deleted" in withRollback {
+      val (seller, bidder, deleted) = createAuctionWithUsers()
+      val closed                    = TestData.auction(sellerId = seller.id, status = AuctionStatus.Closed)
+      val cancelled                 = TestData.auction(sellerId = seller.id, status = AuctionStatus.Cancelled)
+      for {
+        _     <- userRepo.create(seller, Instant.now())
+        _     <- userRepo.create(bidder, Instant.now())
+        _     <- List(deleted, closed, cancelled).traverse_(auctionRepo.save)
+        _     <- List(deleted, closed, cancelled).traverse_(auction => bidRepo.save(TestData.bid(auctionId = auction.id, bidderId = bidder.id)))
+        _     <- auctionRepo.softDelete(deleted.id, Instant.now())
+        leads <- bidRepo.hasHighestBidInOpenAuction(bidder.id)
+      } yield leads shouldBe false
     }
 
     "countByAuction returns correct count" in withRollback {

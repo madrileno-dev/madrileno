@@ -92,6 +92,14 @@ class AuctionRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       .unsafeRunSync()
   }
 
+  private def setupDeletedUser(): User = {
+    val deleted = TestData.user()
+    application.transactor
+      .inTransaction(application.userRepository.create(deleted, Instant.now()) *> application.userRepository.anonymize(deleted.id, Instant.now()))
+      .as(deleted)
+      .unsafeRunSync()
+  }
+
   private def setupAuctionWithTwoBids(): Auction = {
     val id    = TestData.randomAuctionId()
     val older = TestData.bid(auctionId = id, bidderId = bidder.id, amount = Price(BigDecimal(200)), createdAt = Instant.parse("2026-01-01T00:00:01Z"))
@@ -152,6 +160,13 @@ class AuctionRouterSpec extends BaseRouteSpec with TestApplicationLoader {
         .assert { ctx =>
           val response = ctx.performRequest(allRoutes)
           response.body.title.exists(_.startsWith("Auction window is invalid")) shouldBe true
+        },
+      withSetup(setupDeletedUser())
+        .request(deleted => onRequest(body = sampleCreateRequest(), security = bearer.apply(validJwt(AuthContext(deleted)))))
+        .respondsWith[Error[Unit]](Unauthorized, description = "Valid JWT for a deleted account (the residual access-token window)")
+        .assert { case (ctx, _) =>
+          val response = ctx.performRequest(allRoutes)
+          response.body.title shouldBe Some("This account no longer exists")
         }
     ),
     supports(
@@ -422,6 +437,14 @@ class AuctionRouterSpec extends BaseRouteSpec with TestApplicationLoader {
         .assert { case (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("You already have the highest bid")
+        },
+      withSetup((setupAuction(), setupDeletedUser()))
+        .request { case (auction, deleted) => placeBidRequest(150, AuthContext(deleted))(auction) }
+        .respondsWith[Error[Unit]](Unauthorized, description = "Valid JWT for a deleted account (the residual access-token window)")
+        .assert { case (ctx, (auction, _)) =>
+          val response = ctx.performRequest(allRoutes)
+          response.body.title shouldBe Some("This account no longer exists")
+          application.transactor.inSession(bidRepository.countByAuction(auction.id)).unsafeRunSync() shouldBe 0L
         }
     )
   )

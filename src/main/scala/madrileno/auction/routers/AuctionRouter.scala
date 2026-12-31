@@ -88,8 +88,9 @@ class AuctionRouter(
             endsAt = request.endsAt
           )
           auctionService.createAuction(command).map[ToResponseMarshallable] {
-            case CreateAuctionResult.Created(view) => Created -> AuctionDto(view)
-            case CreateAuctionResult.InvalidWindow =>
+            case CreateAuctionResult.Created(view)  => Created -> AuctionDto(view)
+            case CreateAuctionResult.SellerNotFound => error(Unauthorized, "account-deleted", "This account no longer exists")
+            case CreateAuctionResult.InvalidWindow  =>
               error(BadRequest, "invalid-window", "Auction window is invalid: endsAt must be strictly after startsAt and in the future")
           }
         }
@@ -115,6 +116,7 @@ class AuctionRouter(
             val command = PlaceBidCommand(auctionId, authContext.userId, request.amount)
             auctionService.placeBid(command).map[ToResponseMarshallable] {
               case PlaceBidResult.BidPlaced(bid, _)     => Created -> BidDto(bid)
+              case PlaceBidResult.BidderNotFound        => error(Unauthorized, "account-deleted", "This account no longer exists")
               case PlaceBidResult.AuctionNotFound       => error(NotFound, "auction-not-found", "Auction not found")
               case PlaceBidResult.AuctionNotOpen        => error(Conflict, "auction-not-open", "Auction is not open")
               case PlaceBidResult.AuctionNotStarted     => error(Conflict, "auction-not-started", "Auction has not started yet")

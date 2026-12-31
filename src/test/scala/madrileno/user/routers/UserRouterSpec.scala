@@ -1,24 +1,37 @@
 package madrileno.user.routers
 
-import madrileno.support.{BaseRouteSpec, TestApplicationLoader, TestData}
-import madrileno.user.domain.{AuthContext, User}
-import madrileno.user.routers.dto.UserDto
+import madrileno.support.{BaseRouteSpec, StubAccountObligations, TestApplicationLoader, TestData}
+import madrileno.user.domain.{AccountObligation, AuthContext, User}
+import madrileno.user.routers.dto.{OpenObligationsExtension, UserDto}
+import madrileno.user.services.AccountObligations
 import madrileno.utils.http.Error
 import madrileno.utils.json.JsonProtocol.*
 import org.http4s.Method.*
 import org.http4s.Status.*
-import pl.iterators.baklava.EmptyBody
+import pl.iterators.baklava.{EmptyBody, Schema}
 import pl.iterators.stir.server.Route
 
 import java.time.Instant
 
 class UserRouterSpec extends BaseRouteSpec with TestApplicationLoader {
 
+  private val userWithObligations = TestData.user()
+  private val obligation          = AccountObligation("unpaid-invoice")
+
+  override protected def testAccountObligations: List[AccountObligations] = List(new StubAccountObligations(userWithObligations.id -> obligation))
+
   override def route: Route = application.routes(wsb)
 
-  private def seedUser(): User = {
-    val user = TestData.user()
-    val _    = application.transactor
+  private given Schema[AccountObligation] = valueClassLikeSchema(
+    using summon,
+    Schema.stringSchema.withDescription(
+      "Kebab-case code of something still open. New codes can appear, so show a general message for an unknown one"
+    ),
+    summon
+  )
+
+  private def seedUser(user: User = TestData.user()): User = {
+    val _ = application.transactor
       .inTransaction(application.userRepository.create(user, Instant.now()))
       .unsafeRunSync()
     user
@@ -56,7 +69,7 @@ class UserRouterSpec extends BaseRouteSpec with TestApplicationLoader {
     supports(
       DELETE,
       description =
-        "Delete the authenticated user's account: anonymizes the profile, then asynchronously revokes all refresh tokens (already-issued access tokens stay valid until they expire) and cleans up the user's auctions",
+        "Delete the authenticated user's account: anonymizes the profile, then asynchronously revokes all refresh tokens (already-issued access tokens stay valid until they expire) and lets the other modules clean up after the account. Refused while the account still has open obligations",
       summary = "Delete own account (idempotent)",
       securitySchemes = Seq(bearerScheme),
       tags = Seq("Users")
@@ -70,6 +83,18 @@ class UserRouterSpec extends BaseRouteSpec with TestApplicationLoader {
         .assert { case (ctx, user) =>
           val _ = ctx.performRequest(allRoutes)
           application.transactor.inSession(application.userRepository.find(user.id)).unsafeRunSync() shouldBe None
+        },
+      withSetup(seedUser(userWithObligations))
+        .request(user => onRequest(security = bearer.apply(validJwt(AuthContext(user)))))
+        .respondsWith[Error[OpenObligationsExtension]](
+          Conflict,
+          description = "The account still has open obligations; obligations names each of them"
+        )
+        .assert { case (ctx, user) =>
+          val response = ctx.performRequest(allRoutes)
+          response.body.title shouldBe Some("This account still has open obligations")
+          response.body.extension.obligations shouldBe List(obligation)
+          application.transactor.inSession(application.userRepository.find(user.id)).unsafeRunSync().map(_.id) shouldBe Some(user.id)
         }
     )
   )

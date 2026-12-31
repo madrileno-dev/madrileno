@@ -79,6 +79,22 @@ class BidRepository {
       .map(_.map(_.toBid))
   }
 
+  def hasHighestBidInOpenAuction(bidderId: UserId): DB[Boolean] = {
+    val session = summon[Session[IO]]
+    session.unique(sql"""SELECT EXISTS (
+                SELECT 1 FROM ${BidRowTable.n} b
+                JOIN ${AuctionRowTable.n} a ON a.${AuctionRowTable.id.n} = b.${BidRowTable.auctionId.n}
+                WHERE b.${BidRowTable.bidderId.n} = ${BidRowTable.bidderId.c}
+                AND a.${AuctionRowTable.status.n} = ${AuctionRowTable.status.c}
+                AND a.${AuctionRowTable.deletedAt.n} IS NULL
+                AND NOT EXISTS (
+                  SELECT 1 FROM ${BidRowTable.n} higher
+                  WHERE higher.${BidRowTable.auctionId.n} = b.${BidRowTable.auctionId.n}
+                  AND higher.${BidRowTable.amount.n} > b.${BidRowTable.amount.n}
+                )
+              )""".query(bool))((bidderId, AuctionStatus.Open))
+  }
+
   def countByAuction(auctionId: AuctionId): DB[Long] = {
     repository.countByFilter(BidRowFilter(auctionId = p.equal(auctionId)))
   }

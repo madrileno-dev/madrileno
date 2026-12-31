@@ -72,7 +72,7 @@ A rule such as "refuse to delete the account while it still has auctions" is usu
 
 Do something else only for one of these reasons:
 
-- **The caller needs an answer first.** It shows data that the other module keeps, or it has to refuse something that can't be put right afterwards, such as deleting an account that is under a legal hold. Then it calls: the other module's repository, or, when the other module already depends on this one, a [port](module-anatomy.md#ports-when-the-dependency-would-point-the-wrong-way).
+- **The caller needs an answer first.** It shows data that the other module keeps, or it has to refuse something that can't be put right afterwards, such as deleting the account that holds the highest bid in an open auction: the seller counts on that bid, and the other bidders were told they lost. Then it calls: the other module's repository, or, when the other module already depends on this one, a [port](module-anatomy.md#ports-when-the-dependency-would-point-the-wrong-way).
 - **A delay would let someone see or do something wrong.** Then the other module acts in the same transaction, through a port that returns `DBInTransaction`. Removing a member who must lose access at that moment is such a case. The pull request says what goes wrong in the delay, because this has a price: the two modules fail together, and the caller holds its locks while the other one works.
 - **It takes several steps, or waits for something.** Closing an account that first has to be paid off is a process with a state of its own. Give it a module that depends on the others and runs it, instead of ports between them.
 

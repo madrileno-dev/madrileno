@@ -77,6 +77,12 @@ class UserRepository {
   def find(id: UserId): DB[Option[User]] =
     repository.findById(id).map(_.map(_.toUser))
 
+  def findForUpdate(id: UserId): DBInTransaction[Option[User]] =
+    repository.findById(id, Lock.ForUpdate).map(_.map(_.toUser))
+
+  def findForShare(id: UserId): DBInTransaction[Option[User]] =
+    repository.findById(id, Lock.ForShare).map(_.map(_.toUser))
+
   def get(id: UserId): DB[User] =
     repository.getById(id).map(_.toUser)
 
@@ -86,9 +92,6 @@ class UserRepository {
     now: Instant
   ): DB[Boolean] =
     repository.updateById(id, userRow => userRow.update(f(userRow.toUser), now))
-
-  def softDelete(id: UserId, now: Instant): DB[Unit] =
-    repository.softDeleteById(id, now)
 
   def findIncludingDeleted(id: UserId): DB[Option[User]] =
     repository.findByIdWithDeleted(id).map(_.map(_.toUser))
