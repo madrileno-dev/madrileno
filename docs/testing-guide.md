@@ -151,7 +151,7 @@ onRequest(body = AuthWithFirebaseRequest(FirebaseJwt("test-token")))
 .respondsWith[Error[Unit]](Unauthorized, description = "Invalid Firebase token")
 ```
 
-**Seeding DB state** — when `ctx.performRequest` needs data to already exist (and the request inputs depend on it), use `withSetup`. The setup block runs at test-execution time, and its return value flows into both `.request { ... }` (to construct request inputs from seeded data) and `.assert { (ctx, s) => ... }`:
+**Seeding DB state** — when `ctx.performRequest` needs data to already exist (and the request inputs depend on it), use `withSetup`. The setup block runs at test-execution time, and its return value flows into both `.request { ... }` (to build the inputs) and `.assert { (ctx, s) => ... }`, without `case`: patterns slow a large test compile.
 ```scala
 withSetup {
   val user   = TestData.user()
@@ -166,7 +166,7 @@ withSetup {
 }.request { (secret: RefreshTokenSecret) =>
   onRequest(body = AuthWithRefreshTokenRequest(secret), headers = "127.0.0.1")
 }.respondsWith[AuthenticatedResponse](Ok, description = "Authenticated with refresh token")
-  .assert { case (ctx, _) =>
+  .assert { (ctx, _) =>
     val response = ctx.performRequest(allRoutes)
     response.body.jwt.toString should not be empty
   }
@@ -180,7 +180,7 @@ withSetup {
     .unsafeRunSync()
 }.request(auction => onRequest(pathParameters = auction.id))
   .respondsWith[AuctionDto](Ok, description = "Auction found")
-  .assert { case (ctx, auction) =>
+  .assert { (ctx, auction) =>
     val response = ctx.performRequest(allRoutes)
     response.body.id shouldBe auction.id
   }
@@ -192,7 +192,7 @@ withSetup {
   application.transactor.inSession(seedUser(seller).void).unsafeRunSync()
 }.request(_ => onRequest(body = sampleCreateRequest(), security = bearer.apply(validJwt(sellerAuth))))
   .respondsWith[AuctionDto](Created, description = "Auction created")
-  .assert { case (ctx, _) => ... }
+  .assert { (ctx, _) => ... }
 ```
 
 **Multi-step setup** — when the setup involves several related entities, pack the whole chain into `withSetup` and return whatever the assertion needs. Prefer direct repository calls over HTTP self-calls — the setup is for test scaffolding, not for exercising the public API. Post-request cleanup (e.g., undoing a `blockedAt` modification so subsequent tests aren't poisoned) stays in `assert`, since it has to run after `performRequest`:
@@ -201,7 +201,7 @@ withSetup {
   seedFirebaseUser(blockedAt = Some(Instant.now())) // returns UserId after creating user + user_auth
 }.request(_ => onRequest(body = AuthWithFirebaseRequest(FirebaseJwt("test-token")), headers = "127.0.0.1"))
   .respondsWith[Error[Unit]](Locked, description = "User is blocked")
-  .assert { case (ctx, userId) =>
+  .assert { (ctx, userId) =>
     val response = ctx.performRequest(allRoutes)
     response.body.title shouldBe Some("User is blocked")
 
@@ -337,8 +337,9 @@ Use `testFull` when every suite must actually run (CI, coverage, a fresh checkou
 
 ### Tests run in a JVM of their own
 
-`Test / fork := true` in `build.sbt` makes sbt start a JVM for every test run (`testFull`, `test`, `testOnly`) and end it with the run; `Test / testForkedParallel` keeps the suites running in parallel inside it. What a run leaves behind, such as the threads of a cats-effect runtime, loaded classes or a container, ends with that JVM, so the sbt server stays the same size however many runs it has started. Three consequences:
+`Test / fork := true` in `build.sbt` makes sbt start a JVM for every test run (`testFull`, `test`, `testOnly`) and end it with the run; `Test / testForkedParallel` keeps the suites running in parallel inside it. Threads, classes and containers a run leaves behind end with that JVM, so the sbt server stays the same size. Four consequences:
 
-- A `Tests.Setup` or `Tests.Cleanup` in `build.sbt` runs in the sbt server and cannot reach the test classes. Baklava's generation works that way, and its generator runs in the sbt server as well (`Test / run / fork := false`), which spares every test command a second JVM start; what a run needs set up or released belongs in test code (`beforeAll`, `afterAll`, a shutdown hook).
-- The test JVM's options are `Test / javaOptions` in `build.sbt`: a heap limit and a stack size. `.jvmopts` sizes the sbt server only, and the app's `javaOptions` do not apply to tests. Its environment is the one sbt was started in (`Test / envVars`), without the values of `.env`, so a run gives the same result on a developer's machine as in CI.
+- A `Tests.Setup` or `Tests.Cleanup` in `build.sbt` runs in the sbt server and cannot reach the test classes. Baklava's generation works that way, and its generator runs in the sbt server as well (`Test / run / fork := false`); what a run needs set up or released belongs in test code (`beforeAll`, `afterAll`, a shutdown hook).
+- The test JVM's options are `Test / javaOptions` in `build.sbt`: a heap limit and a stack size. `.jvmopts` sizes the sbt server only, and the app's `javaOptions` do not apply to tests. Its environment is the one sbt was started in (`Test / envVars`), without the values of `.env`, as in CI.
 - sbt does not end the test JVM when the test command is cancelled (Ctrl+C) or the sbt server shuts down: it runs until its tests finish. One held by a test that hangs stays, with its containers, until it is killed. `jps -l` lists the JVMs on the machine, the test ones as `sbt.internal.worker1.WorkerMain`; `lsof -a -d cwd -p <pid>` shows the project one belongs to, and `kill <pid>` ends it; its containers stop with it.
+- Failures travel to sbt by Java serialization, and sbt waits forever for one it can't read back, like skunk's. `TestDatabase` brings `ReadableFailures`, which sends a copy instead; mix it into any other suite that hangs at its end.

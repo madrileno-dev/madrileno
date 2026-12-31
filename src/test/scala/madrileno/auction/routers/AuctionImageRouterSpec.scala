@@ -131,8 +131,9 @@ class AuctionImageRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       withSetup(setupAuctionWithTwoImages())
         .request { case (auction, _, _) => onRequest(pathParameters = auction.id) }
         .respondsWith[List[AuctionImageDto]](Ok, description = "Images in position order")
-        .assert { case (ctx, (_, first, second)) =>
-          val response = ctx.performRequest(allRoutes)
+        .assert { (ctx, setup) =>
+          val (_, first, second) = setup
+          val response           = ctx.performRequest(allRoutes)
           response.body.map(_.id) shouldBe List(first.id, second.id)
         }
     ),
@@ -147,7 +148,7 @@ class AuctionImageRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       withSetup(setupAuction())
         .request(auction => onRequest(body = sampleUploadBody, security = bearer.apply(validJwt(sellerAuth)), pathParameters = auction.id))
         .respondsWith[AuctionImageDto](Created, description = "Image attached")
-        .assert { case (ctx, auction) =>
+        .assert { (ctx, auction) =>
           val response = ctx.performRequest(allRoutes)
           response.body.auctionId shouldBe auction.id
           response.body.fileName shouldBe "wine.jpg"
@@ -161,7 +162,7 @@ class AuctionImageRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       withSetup(setupAuctionWithOtherSeeded())
         .request(auction => onRequest(body = sampleUploadBody, security = bearer.apply(validJwt(otherAuth)), pathParameters = auction.id))
         .respondsWith[Error[Unit]](Forbidden, description = "Upload attempted by non-owner")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("Only the seller can attach images to this auction")
         },
@@ -174,7 +175,7 @@ class AuctionImageRouterSpec extends BaseRouteSpec with TestApplicationLoader {
           )
         )
         .respondsWith[Error[Unit]](BadRequest, description = "Multipart body without a file part")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("No file part found in multipart body")
         }
@@ -195,7 +196,7 @@ class AuctionImageRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       withSetup(setupAuction())
         .request(auction => onRequest(body = samplePresignRequest, security = bearer.apply(validJwt(sellerAuth)), pathParameters = auction.id))
         .respondsWith[PresignedUploadDto](Created, description = "Upload presigned")
-        .assert { case (ctx, auction) =>
+        .assert { (ctx, auction) =>
           val response = ctx.performRequest(allRoutes)
           response.body.url should include(s"auctions/${auction.id}/images/${response.body.imageId}")
           response.body.signedHeaders.get("content-type") shouldBe Some("image/jpeg")
@@ -209,7 +210,7 @@ class AuctionImageRouterSpec extends BaseRouteSpec with TestApplicationLoader {
           )
         )
         .respondsWith[Error[Unit]](BadRequest, description = "Content type is not a media type")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("Invalid Content-Type: not a media type")
         },
@@ -222,7 +223,7 @@ class AuctionImageRouterSpec extends BaseRouteSpec with TestApplicationLoader {
           )
         )
         .respondsWith[Error[Unit]](BadRequest, description = "Content length is not positive")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("Content-Length must be positive")
         },
@@ -235,7 +236,7 @@ class AuctionImageRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       withSetup(setupAuctionWithOtherSeeded())
         .request(auction => onRequest(body = samplePresignRequest, security = bearer.apply(validJwt(otherAuth)), pathParameters = auction.id))
         .respondsWith[Error[Unit]](Forbidden, description = "Presign attempted by non-owner")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("Only the seller can upload images to this auction")
         }
@@ -257,8 +258,9 @@ class AuctionImageRouterSpec extends BaseRouteSpec with TestApplicationLoader {
           onRequest(body = CommitUploadRequest(imageId, "wine.jpg"), security = bearer.apply(validJwt(sellerAuth)), pathParameters = auction.id)
         }
         .respondsWith[AuctionImageDto](Created, description = "Image committed")
-        .assert { case (ctx, (auction, imageId)) =>
-          val response = ctx.performRequest(allRoutes)
+        .assert { (ctx, setup) =>
+          val (auction, imageId) = setup
+          val response           = ctx.performRequest(allRoutes)
           response.body.id shouldBe imageId
           response.body.auctionId shouldBe auction.id
           response.body.fileName shouldBe "wine.jpg"
@@ -272,7 +274,7 @@ class AuctionImageRouterSpec extends BaseRouteSpec with TestApplicationLoader {
           )
         )
         .respondsWith[Error[Unit]](NotFound, description = "No object at the image's storage key")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("No object found at the expected key — did the direct upload complete?")
         },
@@ -283,7 +285,7 @@ class AuctionImageRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       }.request { case (auction, image) =>
         onRequest(body = CommitUploadRequest(image.id, "wine.jpg"), security = bearer.apply(validJwt(sellerAuth)), pathParameters = auction.id)
       }.respondsWith[Error[Unit]](Conflict, description = "Image id already attached to another auction")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("This image id is already in use; presign a fresh one")
         },
@@ -305,7 +307,7 @@ class AuctionImageRouterSpec extends BaseRouteSpec with TestApplicationLoader {
           )
         )
         .respondsWith[Error[Unit]](Forbidden, description = "Commit attempted by non-owner")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("Only the seller can commit uploads for this auction")
         }
@@ -326,7 +328,7 @@ class AuctionImageRouterSpec extends BaseRouteSpec with TestApplicationLoader {
           onRequest(security = bearer.apply(validJwt(sellerAuth)), pathParameters = (auction.id, image.id))
         }
         .respondsWith[EmptyBody](NoContent, description = "Image detached")
-        .assert { case (ctx, _) => ctx.performRequest(allRoutes) },
+        .assert { (ctx, _) => ctx.performRequest(allRoutes) },
       onRequest(security = bearer.apply(validJwt(sellerAuth)), pathParameters = (TestData.randomAuctionId(), TestData.randomAuctionImageId()))
         .respondsWith[Error[Unit]](NotFound, description = "Image not found")
         .assert { ctx =>
@@ -338,7 +340,7 @@ class AuctionImageRouterSpec extends BaseRouteSpec with TestApplicationLoader {
           onRequest(security = bearer.apply(validJwt(otherAuth)), pathParameters = (auction.id, image.id))
         }
         .respondsWith[Error[Unit]](Forbidden, description = "Detach attempted by non-owner")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("Only the seller can detach images from this auction")
         }
@@ -363,7 +365,7 @@ class AuctionImageRouterSpec extends BaseRouteSpec with TestApplicationLoader {
           )
         }
         .respondsWith[EmptyBody](NoContent, description = "Reorder applied")
-        .assert { case (ctx, _) => ctx.performRequest(allRoutes) },
+        .assert { (ctx, _) => ctx.performRequest(allRoutes) },
       withSetup(setupAuctionWithImage())
         .request { case (auction, _) =>
           onRequest(
@@ -373,7 +375,7 @@ class AuctionImageRouterSpec extends BaseRouteSpec with TestApplicationLoader {
           )
         }
         .respondsWith[Error[Unit]](BadRequest, description = "Mismatched image ids")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("Reorder list must contain exactly the existing image ids")
         }
@@ -395,7 +397,7 @@ class AuctionImageRouterSpec extends BaseRouteSpec with TestApplicationLoader {
           summon,
           summon
         )
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           new String(response.body, "UTF-8") shouldBe "image-data"
         },
@@ -409,7 +411,7 @@ class AuctionImageRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       }.request { case (otherAuctionId, image) =>
         onRequest(pathParameters = (otherAuctionId, image.id))
       }.respondsWith[Error[Unit]](NotFound, description = "Image not found in this auction")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("Image not found")
         }
@@ -432,21 +434,21 @@ class AuctionImageRouterSpec extends BaseRouteSpec with TestApplicationLoader {
           summon,
           summon
         )
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           new String(response.body, "UTF-8") shouldBe "thumb-data"
         },
       withSetup(setupAuctionWithImage())
         .request { case (auction, image) => onRequest(pathParameters = (auction.id, image.id, VariantSpec.Thumb.toString)) }
         .respondsWith[Error[Unit]](NotFound, description = "Variant not generated yet")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("Variant not found")
         },
       withSetup(setupAuctionWithImage())
         .request { case (auction, image) => onRequest(pathParameters = (auction.id, image.id, "poster")) }
         .respondsWith[Error[Unit]](NotFound, description = "Unknown variant name")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("Unknown variant: poster")
         }

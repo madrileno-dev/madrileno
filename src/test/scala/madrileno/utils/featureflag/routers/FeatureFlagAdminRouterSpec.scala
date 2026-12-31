@@ -90,7 +90,7 @@ class FeatureFlagAdminRouterSpec extends BaseRouteSpec with TestApplicationLoade
         seedFlag("admin-list")
       }.request(_ => onRequest(security = basic.apply(adminUser, adminPass)))
         .respondsWith[List[FeatureFlagDto]](Ok, description = "All flags, sorted by key")
-        .assert { case (ctx, seeded) =>
+        .assert { (ctx, seeded) =>
           val response = ctx.performRequest(allRoutes)
           response.body.map(_.key) should contain(seeded.key)
         },
@@ -116,7 +116,7 @@ class FeatureFlagAdminRouterSpec extends BaseRouteSpec with TestApplicationLoade
         seedFlag("admin-create-dup")
       }.request(_ => onRequest(security = basic.apply(adminUser, adminPass), body = sampleCreateRequest("admin-create-dup")))
         .respondsWith[Error[Unit]](Conflict, description = "Key already taken")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title.value should include("already exists")
         },
@@ -150,7 +150,7 @@ class FeatureFlagAdminRouterSpec extends BaseRouteSpec with TestApplicationLoade
         seedFlag("admin-get")
       }.request(flag => onRequest(security = basic.apply(adminUser, adminPass), pathParameters = flag.key.unwrap))
         .respondsWith[FeatureFlagDto](Ok, description = "Flag exists")
-        .assert { case (ctx, seeded) =>
+        .assert { (ctx, seeded) =>
           val response = ctx.performRequest(allRoutes)
           response.body.key shouldBe seeded.key
         },
@@ -175,7 +175,7 @@ class FeatureFlagAdminRouterSpec extends BaseRouteSpec with TestApplicationLoade
       }.request(flag =>
         onRequest(security = basic.apply(adminUser, adminPass), pathParameters = flag.key.unwrap, body = sampleUpdateRequest(enabled = false))
       ).respondsWith[FeatureFlagDto](Ok, description = "Flag updated")
-        .assert { case (ctx, seeded) =>
+        .assert { (ctx, seeded) =>
           val response = ctx.performRequest(allRoutes)
           response.body.id shouldBe seeded.id
           response.body.enabled shouldBe false
@@ -200,7 +200,7 @@ class FeatureFlagAdminRouterSpec extends BaseRouteSpec with TestApplicationLoade
         seedFlag("admin-delete")
       }.request(flag => onRequest(security = basic.apply(adminUser, adminPass), pathParameters = flag.key.unwrap))
         .respondsWith[EmptyBody](NoContent, description = "Flag deleted")
-        .assert { case (ctx, _) => ctx.performRequest(allRoutes) },
+        .assert { (ctx, _) => ctx.performRequest(allRoutes) },
       onRequest(security = basic.apply(adminUser, adminPass), pathParameters = "admin-delete-missing")
         .respondsWith[Error[Unit]](NotFound, description = "No such flag")
         .assert(_.performRequest(allRoutes))
@@ -221,7 +221,7 @@ class FeatureFlagAdminRouterSpec extends BaseRouteSpec with TestApplicationLoade
       }.request(flag =>
         onRequest(security = basic.apply(adminUser, adminPass), pathParameters = flag.key.unwrap, body = ToggleFlagRequest(enabled = false))
       ).respondsWith[FeatureFlagDto](Ok, description = "Flag toggled")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.enabled shouldBe false
         },
@@ -257,7 +257,7 @@ class FeatureFlagAdminRouterSpec extends BaseRouteSpec with TestApplicationLoade
           queryParameters = (Option.empty[AuditSortField], Option.empty[SortDirection], Option.empty[Int], Option.empty[Int])
         )
       ).respondsWith[Page[AuditEntryDto]](Ok, description = "A page of audit entries")
-        .assert { case (ctx, seeded) =>
+        .assert { (ctx, seeded) =>
           val response = ctx.performRequest(allRoutes)
           response.body.total shouldBe 2L
           response.body.items.map(_.action) should contain theSameElementsAs List(AuditAction.Created, AuditAction.Toggled)
@@ -290,7 +290,7 @@ class FeatureFlagAdminRouterSpec extends BaseRouteSpec with TestApplicationLoade
           body = EvaluateFlagRequest(TargetingKey("user-1"), Map("plan" -> "enterprise"))
         )
       ).respondsWith[EvaluationResultDto](Ok, description = "Evaluation result with reason")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.value shouldBe Json.False
           response.body.reason shouldBe EvaluationReason.TargetingMatch
@@ -311,7 +311,7 @@ class FeatureFlagAdminRouterSpec extends BaseRouteSpec with TestApplicationLoade
         seedSegment("admin-segment-list")
       }.request(_ => onRequest(security = basic.apply(adminUser, adminPass)))
         .respondsWith[List[SegmentDto]](Ok, description = "All segments")
-        .assert { case (ctx, seeded) =>
+        .assert { (ctx, seeded) =>
           val response = ctx.performRequest(allRoutes)
           response.body.map(_.name) should contain(seeded.name)
         }
@@ -344,7 +344,7 @@ class FeatureFlagAdminRouterSpec extends BaseRouteSpec with TestApplicationLoade
           body = CreateSegmentRequest(name = segment.name, description = FlagDescription(""), conditions = Nil)
         )
       ).respondsWith[Error[Unit]](Conflict, description = "Name already taken")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title.value should include("already exists")
         }
@@ -369,7 +369,7 @@ class FeatureFlagAdminRouterSpec extends BaseRouteSpec with TestApplicationLoade
           body = UpdateSegmentRequest(FlagDescription("now enterprise"), List(RuleCondition.StringEquals(AttributeName("plan"), "enterprise")))
         )
       ).respondsWith[SegmentDto](Ok, description = "Segment updated")
-        .assert { case (ctx, seeded) =>
+        .assert { (ctx, seeded) =>
           val response = ctx.performRequest(allRoutes)
           response.body.id shouldBe seeded.id
           response.body.description shouldBe FlagDescription("now enterprise")
@@ -394,7 +394,7 @@ class FeatureFlagAdminRouterSpec extends BaseRouteSpec with TestApplicationLoade
         seedSegment("admin-segment-delete")
       }.request(segment => onRequest(security = basic.apply(adminUser, adminPass), pathParameters = segment.name.unwrap))
         .respondsWith[EmptyBody](NoContent, description = "Segment deleted")
-        .assert { case (ctx, _) => ctx.performRequest(allRoutes) },
+        .assert { (ctx, _) => ctx.performRequest(allRoutes) },
       onRequest(security = basic.apply(adminUser, adminPass), pathParameters = "admin-segment-delete-missing")
         .respondsWith[Error[Unit]](NotFound, description = "No such segment")
         .assert(_.performRequest(allRoutes))
