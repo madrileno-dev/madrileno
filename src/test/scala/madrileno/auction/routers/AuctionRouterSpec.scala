@@ -147,7 +147,7 @@ class AuctionRouterSpec extends BaseRouteSpec with TestApplicationLoader {
         application.transactor.inSession(seedUser(seller).void).unsafeRunSync()
       }.request(_ => onRequest(body = sampleCreateRequest(), security = bearer.apply(validJwt(sellerAuth))))
         .respondsWith[AuctionDto](Created, description = "Auction created")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.sellerId shouldBe seller.id
           response.body.status shouldBe AuctionStatus.Open
@@ -164,7 +164,7 @@ class AuctionRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       withSetup(setupDeletedUser())
         .request(deleted => onRequest(body = sampleCreateRequest(), security = bearer.apply(validJwt(AuthContext(deleted)))))
         .respondsWith[Error[Unit]](Unauthorized, description = "Valid JWT for a deleted account (the residual access-token window)")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("This account no longer exists")
         }
@@ -197,7 +197,7 @@ class AuctionRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       }.request(seller =>
         onRequest(queryParameters = (None, Some(seller.id), Some(AuctionSortField.CreatedAt), Some(SortDirection.Desc), Some(2), Some(0)))
       ).respondsWith[Page[AuctionDto]](Ok, description = "A page of auctions")
-        .assert { case (ctx, seller) =>
+        .assert { (ctx, seller) =>
           val response = ctx.performRequest(allRoutes)
           response.body.total shouldBe 3L
           response.body.limit shouldBe 2
@@ -275,7 +275,7 @@ class AuctionRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       withSetup(setupAuction())
         .request(auction => onRequest(pathParameters = auction.id))
         .respondsWith[AuctionDto](Ok, description = "Auction found")
-        .assert { case (ctx, auction) =>
+        .assert { (ctx, auction) =>
           val response = ctx.performRequest(allRoutes)
           response.body.id shouldBe auction.id
           response.body.sellerId shouldBe seller.id
@@ -298,7 +298,7 @@ class AuctionRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       withSetup(setupAuction())
         .request(cancelRequest(sellerAuth))
         .respondsWith[EmptyBody](NoContent, description = "Auction cancelled")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           ctx.performRequest(allRoutes)
         },
       onRequest(security = bearer.apply(validJwt(sellerAuth)), pathParameters = TestData.randomAuctionId())
@@ -310,21 +310,21 @@ class AuctionRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       withSetup(setupAuction(alsoSeedOther = true))
         .request(cancelRequest(otherAuth))
         .respondsWith[Error[Unit]](Forbidden, description = "Cancel attempted by non-owner")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("Only the seller can cancel this auction")
         },
       withSetup(setupAuction(status = AuctionStatus.Cancelled))
         .request(cancelRequest(sellerAuth))
         .respondsWith[Error[Unit]](Conflict, description = "Auction already cancelled or closed")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("Auction is not open")
         },
       withSetup(setupAuction(startsAt = Instant.now().minusSeconds(7200), endsAt = Instant.now().minusSeconds(60)))
         .request(cancelRequest(sellerAuth))
         .respondsWith[Error[Unit]](Conflict, description = "Auction has already ended")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("Auction has already ended")
         }
@@ -346,7 +346,7 @@ class AuctionRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       withSetup(setupAuctionWithTwoBids())
         .request(auction => onRequest(pathParameters = auction.id, queryParameters = (Some(1), None)))
         .respondsWith[Cursor[BidHistoryEntryDto]](Ok, description = "A page of bid history (newest first)")
-        .assert { case (ctx, auction) =>
+        .assert { (ctx, auction) =>
           val page1 = ctx.performRequest(allRoutes)
           page1.body.items.map(_.amount) shouldBe List(Price(BigDecimal(210)))
           page1.body.items.map(_.bidderRef.unwrap).foreach(_ should not be empty)
@@ -380,7 +380,7 @@ class AuctionRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       withSetup(setupAuction(alsoSeedBidder = true))
         .request(placeBidRequest(150, bidderAuth))
         .respondsWith[BidDto](Created, description = "Bid placed")
-        .assert { case (ctx, auction) =>
+        .assert { (ctx, auction) =>
           val response = ctx.performRequest(allRoutes)
           response.body.amount shouldBe Price(BigDecimal(150))
           response.body.bidderId shouldBe bidder.id
@@ -398,35 +398,35 @@ class AuctionRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       withSetup(setupAuction(status = AuctionStatus.Cancelled, alsoSeedBidder = true))
         .request(placeBidRequest(150, bidderAuth))
         .respondsWith[Error[Unit]](Conflict, description = "Auction is not open")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("Auction is not open")
         },
       withSetup(setupAuction(startsAt = Instant.now().plusSeconds(600), endsAt = Instant.now().plusSeconds(3600), alsoSeedBidder = true))
         .request(placeBidRequest(150, bidderAuth))
         .respondsWith[Error[Unit]](Conflict, description = "Auction has not started yet")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("Auction has not started yet")
         },
       withSetup(setupAuction(startsAt = Instant.now().minusSeconds(7200), endsAt = Instant.now().minusSeconds(60), alsoSeedBidder = true))
         .request(placeBidRequest(150, bidderAuth))
         .respondsWith[Error[Unit]](Conflict, description = "Auction has already ended")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("Auction has already ended")
         },
       withSetup(setupAuction())
         .request(placeBidRequest(150, sellerAuth))
         .respondsWith[Error[Unit]](Forbidden, description = "Cannot bid on own auction")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("Cannot bid on your own auction")
         },
       withSetup(setupAuction(alsoSeedBidder = true))
         .request(placeBidRequest(50, bidderAuth))
         .respondsWith[Error[BidTooLowExtension]](Conflict, description = "Bid below minimum; minAmount carries the lowest acceptable bid")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("Bid is below the current minimum")
           response.body.extension.minAmount shouldBe Price(BigDecimal(100))
@@ -434,15 +434,16 @@ class AuctionRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       withSetup(setupAuctionWithExistingBid(Price(BigDecimal(200))))
         .request(placeBidRequest(250, bidderAuth))
         .respondsWith[Error[Unit]](Conflict, description = "Already the highest bidder")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("You already have the highest bid")
         },
       withSetup((setupAuction(), setupDeletedUser()))
         .request { case (auction, deleted) => placeBidRequest(150, AuthContext(deleted))(auction) }
         .respondsWith[Error[Unit]](Unauthorized, description = "Valid JWT for a deleted account (the residual access-token window)")
-        .assert { case (ctx, (auction, _)) =>
-          val response = ctx.performRequest(allRoutes)
+        .assert { (ctx, setup) =>
+          val (auction, _) = setup
+          val response     = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("This account no longer exists")
           application.transactor.inSession(bidRepository.countByAuction(auction.id)).unsafeRunSync() shouldBe 0L
         }

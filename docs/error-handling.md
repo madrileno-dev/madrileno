@@ -60,6 +60,29 @@ A rejection is part of the answer of the endpoint that gives it, so the module w
 
 DTOs are never shared, even when two have the same fields. A DTO is the shape of one module's endpoints, and sharing it lets a change for one endpoint alter another. Modules share the domain value, and each maps it to a DTO of its own.
 
+That holds for a whole family too. Say `catalog` lets an operator edit template rows, and `pricing` lets each customer edit a copy of them, so both have the same request, row and response. Put what could go wrong into the owner's domain, once:
+
+```scala
+// catalog/domain
+final case class TemplateValues(code: TemplateCode, name: TemplateName)   // what can be edited; the types validate it
+final case class TemplateRow(id: TemplateId, code: TemplateCode, name: TemplateName, revision: Int)
+```
+
+What each module then repeats in its own `routers/dto` is a list of fields:
+
+```scala
+final case class TemplateRequest(code: TemplateCode, name: TemplateName) derives Decoder, Encoder.AsObject {
+  def toValues: TemplateValues = this.into[TemplateValues].transform
+}
+
+final case class TemplateRowDto(id: TemplateId, code: TemplateCode, name: TemplateName) derives Decoder, Encoder.AsObject
+object TemplateRowDto {
+  def apply(row: TemplateRow): TemplateRowDto = row.into[TemplateRowDto].transform
+}
+```
+
+A rule over several fields goes into the domain as well, as a function both routers or services call, not into a router trait that they share. If the two families must never differ, because one screen edits both, the endpoints belong to one module: move them together.
+
 `ModuleBoundariesSpec` fails when a module imports from another module's `routers`, or from any other package of it but `domain`, `services`, `repositories` and `gateways`, so moving a DTO or a rejection to a package of another name doesn't share it either. A module is a package with a `*Module` trait, and types beside that trait may be imported. The spec also fails when `published` lists something no other module imports. It can't see a code whose status differs between two modules, or a rejection moved to `utils` or `services`: those are for review.
 
 ## The RFC 9457 envelope

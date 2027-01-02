@@ -104,7 +104,7 @@ class AuthRouterSpec extends BaseRouteSpec with TestApplicationLoader {
         seedFirebaseUser()
       }.request(_ => onRequest(body = AuthWithFirebaseRequest(FirebaseJwt("test-token"))))
         .respondsWith[AuthenticatedResponse](Ok, description = "Authenticated; existing user (userCreated = false)")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.jwt.toString should not be empty
           response.body.refreshToken.unwrap should have length 43
@@ -114,7 +114,7 @@ class AuthRouterSpec extends BaseRouteSpec with TestApplicationLoader {
         seedFirebaseUser(blockedAt = Some(Instant.now()))
       }.request(_ => onRequest(body = AuthWithFirebaseRequest(FirebaseJwt("test-token"))))
         .respondsWith[Error[Unit]](Locked, description = "User is blocked")
-        .assert { case (ctx, userId) =>
+        .assert { (ctx, userId) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("User is blocked")
 
@@ -144,7 +144,7 @@ class AuthRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       withSetup(seedRefreshToken())
         .request(secret => onRequest(body = AuthWithRefreshTokenRequest(secret)))
         .respondsWith[AuthenticatedResponse](Ok, description = "Authenticated with refresh token")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.jwt.toString should not be empty
           response.body.refreshToken.unwrap should have length 43
@@ -164,8 +164,9 @@ class AuthRouterSpec extends BaseRouteSpec with TestApplicationLoader {
           description =
             "Replay within the reuse grace window, i.e. a retry after a lost rotation response: the same successor is delivered again with a fresh JWT"
         )
-        .assert { case (ctx, (_, successor)) =>
-          val response = ctx.performRequest(allRoutes)
+        .assert { (ctx, setup) =>
+          val (_, successor) = setup
+          val response       = ctx.performRequest(allRoutes)
           response.body.refreshToken shouldBe successor
           response.body.jwt.toString should not be empty
         },
@@ -201,7 +202,7 @@ class AuthRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       withSetup(seedRefreshToken())
         .request(secret => onRequest(body = LogoutRequest(secret)))
         .respondsWith[EmptyBody](NoContent, description = "Session revoked; the token no longer refreshes")
-        .assert { case (ctx, secret) =>
+        .assert { (ctx, secret) =>
           val _       = ctx.performRequest(allRoutes)
           val refresh = allRoutes.orNotFound
             .run(Request[IO](POST, uri"/v1/auth/refresh-token").withEntity(AuthWithRefreshTokenRequest(secret)))
@@ -234,7 +235,7 @@ class AuthRouterSpec extends BaseRouteSpec with TestApplicationLoader {
         seedDevUser(s"dev-existing-${TestData.randomUuid()}@example.com")
       }.request(email => onRequest(body = AuthWithEmailRequest(email)))
         .respondsWith[AuthenticatedResponse](Ok, description = "Authenticated; existing user (userCreated = false)")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.jwt.toString should not be empty
           response.body.userCreated shouldBe false
@@ -303,8 +304,9 @@ class AuthRouterSpec extends BaseRouteSpec with TestApplicationLoader {
         (user, token)
       }.request { case (user, _) => onRequest(security = bearer.apply(validJwt(AuthContext(user)))) }
         .respondsWith[List[SessionDto]](Ok, description = "Active sessions (families with a live refresh token) for the authenticated user")
-        .assert { case (ctx, (_, token)) =>
-          val response = ctx.performRequest(allRoutes)
+        .assert { (ctx, setup) =>
+          val (_, token) = setup
+          val response   = ctx.performRequest(allRoutes)
           response.body.map(_.id) shouldBe List(token.familyId)
           response.body.map(_.userAgent) shouldBe List(UserAgent("Firefox/142"))
           response.body.map(_.createdAt) shouldBe List(Instant.parse("2026-05-01T10:00:00Z"))

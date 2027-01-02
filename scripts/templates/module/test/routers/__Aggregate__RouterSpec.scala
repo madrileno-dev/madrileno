@@ -38,7 +38,7 @@ class __Aggregate__RouterSpec extends BaseRouteSpec with TestApplicationLoader {
       withSetup(seed__Aggregate__())
         .request(entity => onRequest(security = bearer.apply(validJwt(authContext)), pathParameters = entity.id))
         .respondsWith[__Aggregate__Dto](Ok, description = "__Aggregate__ found")
-        .assert { case (ctx, entity) =>
+        .assert { (ctx, entity) =>
           val response = ctx.performRequest(allRoutes)
           response.body.id shouldBe entity.id
           response.body.name shouldBe entity.name

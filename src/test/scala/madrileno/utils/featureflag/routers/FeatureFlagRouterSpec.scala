@@ -46,7 +46,7 @@ class FeatureFlagRouterSpec extends BaseRouteSpec with TestApplicationLoader {
         seedFlag("bootstrap-hidden", clientExposed = false)
       }.request(_ => onRequest(security = bearer.apply(validJwt(auth))))
         .respondsWith[ClientFlagsDto](Ok, description = "Map of flag key to evaluated value")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.flags.get(FlagKey("bootstrap-exposed")) shouldBe Some(Json.True)
           response.body.flags.keySet should not contain FlagKey("bootstrap-hidden")

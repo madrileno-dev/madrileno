@@ -48,7 +48,7 @@ class UserRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       withSetup(seedUser())
         .request(user => onRequest(security = bearer.apply(validJwt(AuthContext(user)))))
         .respondsWith[UserDto](Ok, description = "The authenticated user")
-        .assert { case (ctx, user) =>
+        .assert { (ctx, user) =>
           val response = ctx.performRequest(allRoutes)
           response.body.id shouldBe user.id
           response.body.fullName shouldBe user.fullName
@@ -61,7 +61,7 @@ class UserRouterSpec extends BaseRouteSpec with TestApplicationLoader {
         user
       }.request { user => onRequest(security = bearer.apply(validJwt(AuthContext(user)))) }
         .respondsWith[Error[Unit]](Unauthorized, description = "Valid JWT for a deleted account (the residual access-token window)")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("This account no longer exists")
         }
@@ -80,7 +80,7 @@ class UserRouterSpec extends BaseRouteSpec with TestApplicationLoader {
         user
       }.request { user => onRequest(security = bearer.apply(validJwt(AuthContext(user)))) }
         .respondsWith[EmptyBody](NoContent, description = "Account deleted (or was already deleted)")
-        .assert { case (ctx, user) =>
+        .assert { (ctx, user) =>
           val _ = ctx.performRequest(allRoutes)
           application.transactor.inSession(application.userRepository.find(user.id)).unsafeRunSync() shouldBe None
         },
@@ -90,7 +90,7 @@ class UserRouterSpec extends BaseRouteSpec with TestApplicationLoader {
           Conflict,
           description = "The account still has open obligations; obligations names each of them"
         )
-        .assert { case (ctx, user) =>
+        .assert { (ctx, user) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("This account still has open obligations")
           response.body.extension.obligations shouldBe List(obligation)

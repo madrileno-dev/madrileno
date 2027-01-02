@@ -41,7 +41,7 @@ description: Add or change an HTTP endpoint in this backend, the route, its requ
        withSetup(seedLoan())
          .request(loan => onRequest(security = bearer.apply(validJwt(authContext)), pathParameters = loan.id))
          .respondsWith[EmptyBody](NoContent, description = "Returned")
-         .assert { case (ctx, _) => ctx.performRequest(allRoutes) },
+         .assert { (ctx, _) => ctx.performRequest(allRoutes) },
        onRequest(security = bearer.apply(validJwt(authContext)), pathParameters = TestData.randomLoanId())
          .respondsWith[Error[Unit]](NotFound, description = "Loan not found")
          .assert(ctx => ctx.performRequest(allRoutes))

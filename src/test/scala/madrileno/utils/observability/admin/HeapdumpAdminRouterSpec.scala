@@ -59,7 +59,7 @@ class HeapdumpAdminRouterSpec extends BaseRouteSpec with TestApplicationLoader {
       withSetup(Files.createFile(Paths.get(existingDumpPath)))
         .request(_ => onRequest(security = basic.apply(adminUser, adminPass), queryParameters = (Some(true), Some(existingDumpPath))))
         .respondsWith[Error[Unit]](Conflict, description = "Target file already exists")
-        .assert { case (ctx, _) =>
+        .assert { (ctx, _) =>
           val response = ctx.performRequest(allRoutes)
           response.body.title shouldBe Some("Heap dump target file already exists; pick a different path")
         },

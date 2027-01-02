@@ -1,6 +1,6 @@
 package madrileno.support
 
-import cats.effect.IO
+import cats.effect.{IO, Resource}
 import com.dimafeng.testcontainers.GenericContainer
 import io.circe.{ACursor, Json, parser}
 import org.scalatest.{BeforeAndAfterAll, Suite}
@@ -35,7 +35,12 @@ final case class MailpitMessageDetail(
 
 trait TestMailpit extends BeforeAndAfterAll { self: Suite =>
 
+  private val mailpitResources = new SuiteResources
+
   private lazy val mailpitContainer: GenericContainer =
+    mailpitResources.allocate(Resource.make(IO.blocking(startMailpit()))(container => IO.blocking(container.stop())))
+
+  private def startMailpit(): GenericContainer =
     GenericContainer
       .Def(dockerImage = "axllent/mailpit:v1.21", exposedPorts = Seq(1025, 8025), waitStrategy = Wait.forHttp("/api/v1/messages").forPort(8025))
       .start()
@@ -45,10 +50,9 @@ trait TestMailpit extends BeforeAndAfterAll { self: Suite =>
     val _ = mailpitContainer // force start
   }
 
-  override def afterAll(): Unit = {
-    mailpitContainer.stop()
-    super.afterAll()
-  }
+  override def afterAll(): Unit =
+    try mailpitResources.releaseAll()
+    finally super.afterAll()
 
   def mailpitSmtpPort: Int = mailpitContainer.mappedPort(1025)
   def mailpitHost: String  = mailpitContainer.host

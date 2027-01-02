@@ -22,9 +22,11 @@ The cost is a little ceremony at the boundaries: parsing a request body produces
 
 ## Composition over duplication
 
-If the same shape appears twice, lift it. Module traits compose features. Provider mixins let each module declare what it contributes — routes, tasks, mail previews — without any module having to know about the others. Runtime types swap implementations without touching call sites.
+If two modules are wired the same way, lift that wiring. Module traits compose features. Provider mixins let each module declare what it contributes — routes, tasks, mail previews — without any module having to know about the others. Runtime types swap implementations without touching call sites.
 
 The price is one extra level of indirection. The payoff is that adding a new module, a new background task, or a new storage backend doesn't require remembering what already exists.
+
+This is about how modules are put together, not about what they say to their clients: DTOs and rejections are [repeated on purpose](error-handling.md#each-module-writes-its-own-rejections-and-dtos).
 
 A corollary: stay one level of abstraction away from "framework." Each building block should be small enough that you can read it end to end and decide whether you want it. Nothing here is magic; everything is a Scala class or trait you can `cmd-click` into.
 
