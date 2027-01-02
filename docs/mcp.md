@@ -109,7 +109,7 @@ Months after init, upstream Madrileno has evolved. The full workflow lives in [u
 > madrileno_module("auth", at="origin/main")                        # whole files when the patch isn't enough
 ```
 
-Ask Claude to walk through those changes against your auth code and propose updates. After the review, bump `ref=` in `.madrileno-ref` to the sha you triaged up to (even for changes you chose to skip — see above), restart the server, commit. That's the "stay in sync with upstream patterns" loop.
+Ask Claude to walk through those changes and propose which to take; the guide says how to merge them into your files. After the review, `ref=` in `.madrileno-ref` is the sha you triaged up to (even for changes you chose to skip — see above): commit it and restart the server. That's the "stay in sync with upstream patterns" loop.
 
 ## Refreshing the shadow clone
 
@@ -130,6 +130,6 @@ Ask Claude to walk through those changes against your auth code and propose upda
 
 ## Where to look next
 
-- [`updating-from-upstream.md`](updating-from-upstream.md) — the catch-up-with-upstream workflow built on `madrileno_changes` / `madrileno_diff`.
+- [`updating-from-upstream.md`](updating-from-upstream.md) — bringing the template's later changes into your project.
 - [`scripts.md`](scripts.md) — the rest of the scala-cli scripts under `scripts/`: init, scaffold, dev console, doctor and the architecture map.
 - [`adding-a-module.md`](adding-a-module.md) — the vertical-slice walkthrough the MCP's `madrileno_doc("adding-a-module")` returns.
