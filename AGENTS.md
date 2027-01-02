@@ -18,6 +18,8 @@ stir, skunk on Postgres, cats-effect.
 * running it in production (health and readiness probes, backups and restore,
   pool size, log format) is doc `deployment`; the database timeouts and what
   answers 503 are in doc `database`
+* bringing in later changes of the template that this project was made from is
+  doc `updating-from-upstream`
 * the router specs (Baklava) generate the API contract; the client view the
   frontend and mobile apps sync is `target/baklava/views/client/orpc/src`
 
